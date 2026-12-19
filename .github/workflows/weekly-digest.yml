@@ -1,0 +1,56 @@
+name: Weekly Digest
+
+on:
+  schedule:
+    - cron: "0 18 * * 0" # Sunday 18:00 UTC
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout huginn
+        uses: actions/checkout@v4
+
+      - name: Checkout blog repo
+        uses: actions/checkout@v4
+        with:
+          repository: MALTOisHERE/blog
+          token: ${{ secrets.BLOG_REPO_PAT }}
+          path: blog
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run digest pipeline
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: go run . -feeds feeds.yaml -blog-path ./blog
+
+      - name: Open PR against the blog repo if a post was written
+        env:
+          GH_TOKEN: ${{ secrets.BLOG_REPO_PAT }}
+        working-directory: blog
+        run: |
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "Nothing substantive this week, no PR to open."
+            exit 0
+          fi
+
+          BRANCH="digest/$(date -u +%Y-%m-%d)"
+          git checkout -b "$BRANCH"
+          git config user.name "huginn-bot"
+          git config user.email "huginn-bot@users.noreply.github.com"
+          git add content/post
+          git commit -m "Add weekly security digest ($(date -u +%Y-%m-%d))"
+          git push origin "$BRANCH"
+          gh pr create \
+            --title "Weekly security digest: $(date -u +%Y-%m-%d)" \
+            --body "Automated weekly digest from huginn (https://github.com/MALTOisHERE/huginn). Review before merging." \
+            --base master \
+            --head "$BRANCH"

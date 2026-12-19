@@ -1,1 +1,43 @@
-# ravenhold
+# huginn
+
+A weekly security news digest, generated and opened as a pull request against
+[blog.malto.icu](https://blog.malto.icu)'s repo.
+
+## What it does
+
+Every Sunday at 18:00 UTC, a GitHub Actions workflow:
+
+1. Fetches the past 7 days from a handful of RSS feeds (The Hacker News,
+   BleepingComputer, Krebs on Security, Dark Reading) plus high/critical
+   severity CVEs from the NVD API, pulling full article text where possible.
+2. Dedupes near-identical stories and ranks CVEs by CVSS score, articles by
+   how substantive they are.
+3. If the week looks thin, widens the CVE search before giving up.
+4. Drafts the digest with Claude, then runs a second pass that checks the
+   draft against a style checklist (no filler, no em-dashes, specifics over
+   generalities) and rewrites anything that fails it.
+5. Formats the result as a Hugo page bundle and opens a pull request against
+   [MALTOisHERE/blog](https://github.com/MALTOisHERE/blog) for manual review.
+   It never pushes directly to that repo's `master`, and if there's nothing
+   substantive that week, it skips opening a PR entirely.
+
+## Local development
+
+```bash
+go build ./...
+go run . -feeds feeds.yaml -blog-path ./blog-checkout
+```
+
+Requires `ANTHROPIC_API_KEY` in your environment (see `.env.example`) to run
+the digest/revise steps; fetching and dedupe work without it.
+
+## Configuration
+
+Sources, CVE thresholds and the fetch window live in `feeds.yaml`, no code
+changes needed to add or remove a feed.
+
+## Secrets (Actions)
+
+- `ANTHROPIC_API_KEY`
+- `BLOG_REPO_PAT`: a fine-grained GitHub PAT scoped only to
+  `MALTOisHERE/blog`, with Contents and Pull requests set to Read and write.

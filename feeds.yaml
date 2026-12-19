@@ -1,0 +1,20 @@
+# Sources for the weekly digest.
+# Add or remove entries here, no code changes needed.
+
+rss:
+  - name: The Hacker News
+    url: https://feeds.feedburner.com/TheHackersNews
+  - name: BleepingComputer
+    url: https://www.bleepingcomputer.com/feed/
+  - name: Krebs on Security
+    url: https://krebsonsecurity.com/feed/
+  - name: Dark Reading
+    url: https://www.darkreading.com/rss.xml
+
+nvd:
+  enabled: true
+  min_cvss: 7.0      # only pull CVEs at or above this score
+  widen_min_cvss: 4.0  # fallback threshold used when the week looks thin
+
+window_days: 7
+min_substantive_items: 6  # below this, trigger the NVD widen-and-retry pass
