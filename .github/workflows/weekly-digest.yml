@@ -60,8 +60,8 @@ jobs:
           fi
 
           git checkout -b "$BRANCH"
-          git config user.name "huginn-bot"
-          git config user.email "huginn-bot@users.noreply.github.com"
+          git config user.name "malto-bot"
+          git config user.email "malto-bot@users.noreply.github.com"
           git add content/post
           git commit -m "$TITLE"
           git push origin "$BRANCH"
@@ -78,8 +78,8 @@ jobs:
             echo "Ledger unchanged, nothing to commit."
             exit 0
           fi
-          git config user.name "huginn-bot"
-          git config user.email "huginn-bot@users.noreply.github.com"
+          git config user.name "malto-bot"
+          git config user.email "malto-bot@users.noreply.github.com"
           git add data/seen.json
           git commit -m "Update published-stories ledger ($(date -u +%Y-%m-%d))"
           git push origin HEAD:main
