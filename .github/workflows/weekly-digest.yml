@@ -37,18 +37,6 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: go run . -feeds feeds.yaml -blog-path ./blog -ledger data/seen.json -dry-run=${{ inputs.dry_run == true }}
 
-      - name: Commit updated ledger (huginn's own repo, no PR, just bookkeeping)
-        run: |
-          if [ -z "$(git status --porcelain data/seen.json)" ]; then
-            echo "Ledger unchanged, nothing to commit."
-            exit 0
-          fi
-          git config user.name "huginn-bot"
-          git config user.email "huginn-bot@users.noreply.github.com"
-          git add data/seen.json
-          git commit -m "Update published-stories ledger ($(date -u +%Y-%m-%d))"
-          git push origin HEAD:main
-
       - name: Open PR against the blog repo if a post was written
         env:
           GH_TOKEN: ${{ secrets.BLOG_REPO_PAT }}
@@ -79,3 +67,19 @@ jobs:
           git push origin "$BRANCH"
           PR_URL=$(gh pr create --title "$TITLE" --body "$BODY" --base master --head "$BRANCH")
           echo "- PR opened: $PR_URL" >> "$GITHUB_STEP_SUMMARY"
+
+      # Only reached if the PR step above actually succeeded. The ledger
+      # must not be committed before we know the post really went out:
+      # otherwise a failed PR step (as happened once already) permanently
+      # marks stories as published when nothing ever went live for them.
+      - name: Commit updated ledger (huginn's own repo, no PR, just bookkeeping)
+        run: |
+          if [ -z "$(git status --porcelain data/seen.json)" ]; then
+            echo "Ledger unchanged, nothing to commit."
+            exit 0
+          fi
+          git config user.name "huginn-bot"
+          git config user.email "huginn-bot@users.noreply.github.com"
+          git add data/seen.json
+          git commit -m "Update published-stories ledger ($(date -u +%Y-%m-%d))"
+          git push origin HEAD:main
