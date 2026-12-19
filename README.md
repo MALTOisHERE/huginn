@@ -10,8 +10,10 @@ Every Sunday at 18:00 UTC, a GitHub Actions workflow:
 1. Fetches the past 7 days from a handful of RSS feeds (The Hacker News,
    BleepingComputer, Krebs on Security, Dark Reading) plus high/critical
    severity CVEs from the NVD API, pulling full article text where possible.
-2. Dedupes near-identical stories and ranks CVEs by CVSS score, articles by
-   how substantive they are.
+2. Dedupes near-identical stories, drops anything already published in a
+   previous week (tracked in `data/seen.json`, this repo's own ledger, so the
+   same story never appears in two different posts), and ranks what's left:
+   CVEs by CVSS score, articles by how substantive they are.
 3. If the week looks thin, widens the CVE search before giving up.
 4. Drafts the digest with Claude, then runs a second pass that checks the
    draft against a style checklist (no filler, no em-dashes, specifics over
@@ -19,12 +21,15 @@ Every Sunday at 18:00 UTC, a GitHub Actions workflow:
 5. Formats the result as a Hugo page bundle and opens a pull request against
    [MALTOisHERE/blog](https://github.com/MALTOisHERE/blog) for manual review.
    It never pushes directly to that repo's `master`, and if there's nothing
-   substantive that week, it skips opening a PR entirely.
+   new and substantive that week, it skips opening a PR entirely.
+6. Writes a short summary of the run (items fetched, whether it widened,
+   whether a post went out) to the Actions run page.
 
 ## Local development
 
 ```bash
 go build ./...
+go test ./...
 go run . -feeds feeds.yaml -blog-path ./blog-checkout
 ```
 

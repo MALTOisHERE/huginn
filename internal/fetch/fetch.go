@@ -48,6 +48,26 @@ func (i Item) IsSubstantive() bool {
 	return len([]rune(i.FullText)) >= substantiveTextRunes
 }
 
+// ID is the stable identity used to recognize the same story across runs:
+// the CVE ID for a CVE, or the URL stripped of query/fragment and trailing
+// slash for an article. Used by the ledger to stop the same story from
+// appearing in two different posts.
+func (i Item) ID() string {
+	if i.Kind == "cve" {
+		if id, ok := i.Extra["cve_id"].(string); ok && id != "" {
+			return id
+		}
+	}
+	return normalizeURL(i.URL)
+}
+
+func normalizeURL(u string) string {
+	if idx := strings.IndexAny(u, "?#"); idx != -1 {
+		u = u[:idx]
+	}
+	return strings.TrimRight(u, "/")
+}
+
 // FeedConfig is one RSS/Atom source.
 type FeedConfig struct {
 	Name string `yaml:"name"`

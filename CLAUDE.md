@@ -1,4 +1,4 @@
-# CLAUDE.md — huginn
+# CLAUDE.md: huginn
 
 Context for working on this repo.
 
@@ -18,14 +18,22 @@ repo; nothing of that scope belongs here.
 huginn/
 ├── main.go                      # orchestrates the run, the only entrypoint
 ├── feeds.yaml                   # sources, CVE thresholds, fetch window
+├── data/seen.json                # ledger of already-published story IDs
 ├── internal/
 │   ├── fetch/                   # RSS + NVD CVE fetching, full-text extraction
 │   ├── dedupe/                  # near-dup collapsing, per-kind ranking/capping
+│   ├── ledger/                  # tracks what's already been published
 │   ├── digest/                  # draft + critique/revise LLM calls
 │   └── publish/                 # Hugo frontmatter + body formatting
 └── .github/workflows/
     └── weekly-digest.yml        # the only trigger; also opens the PR via gh
 ```
+
+`data/seen.json` is committed back to this repo's own `main` by the workflow,
+not the blog repo. It's the only thing standing between this being safely
+stateless week-to-week and the same CVE or article showing up in two
+different posts. Don't remove it in the name of statelessness; that was the
+whole reason it was added.
 
 `main.go` doesn't touch git or GitHub. It writes (or doesn't write, if the
 week was too thin) a file into a checked-out copy of the blog repo; the
@@ -68,14 +76,13 @@ actually needs the model to decide what to fetch next.
 ## Safety / scope
 
 - Read-only against the internet: RSS feeds and the public NVD API. No
-  scanning, no intrusive anything — there's nothing here that touches a
-  target.
+  scanning, no intrusive anything, nothing here touches a target.
 - Never pushes directly to `MALTOisHERE/blog`'s `master`. Always a PR, always
   human-reviewed before merge.
 - Secrets (`ANTHROPIC_API_KEY`, `BLOG_REPO_PAT`) live only in this repo's
   Actions secrets, never in code, `feeds.yaml`, or logs. `BLOG_REPO_PAT` must
-  stay scoped to just the blog repo (Contents + Pull requests, read/write) —
-  don't widen it.
+  stay scoped to just the blog repo (Contents + Pull requests, read/write).
+  Don't widen it.
 - Budget ceiling is $5/month total LLM spend. Current design runs ~$0.10 to
   $0.30/month (one draft + one revise call, weekly). If a change would push
   real spend meaningfully past that, flag it before merging, not after.
@@ -85,21 +92,41 @@ actually needs the model to decide what to fetch next.
 ```bash
 go build ./...
 go vet ./...
+go test ./...
 gofmt -l .                                  # should print nothing
 go run . -feeds feeds.yaml -blog-path ./blog-checkout
 ```
 
-No test suite yet; `go run` against live feeds is the current way to verify
-a change didn't break fetching. Needs `ANTHROPIC_API_KEY` set to exercise the
-digest/revise steps.
+`go test ./...` covers dedupe, selection and the ledger with pure unit
+tests, no network needed. It will not catch everything though: two real
+bugs (NVD timestamps with no timezone suffix silently failing to parse, and
+reading the wrong entry out of a CVSS metric array) were only caught by
+running against live feeds. When touching `internal/fetch`, run it against
+real data at least once, don't trust tests alone there.
+
+A quick check for em-dashes before committing, since bash's `grep $'\u2014'`
+can give a false negative on this setup:
+
+```bash
+python -c "
+import pathlib
+for p in pathlib.Path('.').rglob('*'):
+    if p.is_file() and p.suffix in ('.go', '.md', '.yaml', '.yml') and '.git' not in p.parts:
+        text = p.read_text(encoding='utf-8', errors='ignore')
+        if '\u2014' in text:
+            print(p)
+"
+```
 
 ## Status
 
 - [x] Fetch: RSS (4 feeds) + NVD CVEs, full-text extraction, thin-week widen
 - [x] Dedupe + per-kind ranking/capping
+- [x] Ledger: cross-week dedup so no story appears in two posts
 - [x] Digest: draft + critique/revise against style checklist
 - [x] Publish: Hugo frontmatter formatting
-- [x] Weekly Actions workflow, PR-only publish, skip-if-thin
+- [x] Weekly Actions workflow, PR-only publish, skip-if-thin, run summary
+- [x] Unit tests for dedupe, selection, ledger
 - [ ] First real run against the live blog repo (needs secrets configured)
 - [ ] Reddit r/netsec as a source (dropped from v1: RSS endpoint redirects
       to a login wall for unauthenticated/scripted requests; would need

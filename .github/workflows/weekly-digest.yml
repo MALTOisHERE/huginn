@@ -6,7 +6,7 @@ on:
   workflow_dispatch: {}
 
 permissions:
-  contents: read
+  contents: write # huginn needs to push its own ledger file back to main
 
 jobs:
   digest:
@@ -30,7 +30,19 @@ jobs:
       - name: Run digest pipeline
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: go run . -feeds feeds.yaml -blog-path ./blog
+        run: go run . -feeds feeds.yaml -blog-path ./blog -ledger data/seen.json
+
+      - name: Commit updated ledger (huginn's own repo, no PR, just bookkeeping)
+        run: |
+          if [ -z "$(git status --porcelain data/seen.json)" ]; then
+            echo "Ledger unchanged, nothing to commit."
+            exit 0
+          fi
+          git config user.name "huginn-bot"
+          git config user.email "huginn-bot@users.noreply.github.com"
+          git add data/seen.json
+          git commit -m "Update published-stories ledger ($(date -u +%Y-%m-%d))"
+          git push origin HEAD:main
 
       - name: Open PR against the blog repo if a post was written
         env:
@@ -49,8 +61,9 @@ jobs:
           git add content/post
           git commit -m "Add weekly security digest ($(date -u +%Y-%m-%d))"
           git push origin "$BRANCH"
-          gh pr create \
+          PR_URL=$(gh pr create \
             --title "Weekly security digest: $(date -u +%Y-%m-%d)" \
             --body "Automated weekly digest from huginn (https://github.com/MALTOisHERE/huginn). Review before merging." \
             --base master \
-            --head "$BRANCH"
+            --head "$BRANCH")
+          echo "- PR opened: $PR_URL" >> "$GITHUB_STEP_SUMMARY"

@@ -12,14 +12,7 @@ import (
 
 const titleSimilarityThreshold = 0.85
 
-var (
-	urlTrailingRe = regexp.MustCompile(`[?#].*$`)
-	titleStripRe  = regexp.MustCompile(`[^a-z0-9 ]`)
-)
-
-func normalizeURL(u string) string {
-	return strings.TrimRight(urlTrailingRe.ReplaceAllString(u, ""), "/")
-}
+var titleStripRe = regexp.MustCompile(`[^a-z0-9 ]`)
 
 func normalizeTitle(title string) string {
 	return strings.TrimSpace(titleStripRe.ReplaceAllString(strings.ToLower(title), ""))
@@ -87,13 +80,12 @@ func Dedupe(items []fetch.Item) []fetch.Item {
 		return len([]rune(sorted[i].FullText)) > len([]rune(sorted[j].FullText))
 	})
 
-	seenURLs := map[string]bool{}
+	seenIDs := map[string]bool{}
 	var keptTitles []string
 	var kept []fetch.Item
 
 	for _, item := range sorted {
-		normURL := normalizeURL(item.URL)
-		if seenURLs[normURL] {
+		if seenIDs[item.ID()] {
 			continue
 		}
 
@@ -109,7 +101,7 @@ func Dedupe(items []fetch.Item) []fetch.Item {
 			continue
 		}
 
-		seenURLs[normURL] = true
+		seenIDs[item.ID()] = true
 		keptTitles = append(keptTitles, normTitle)
 		kept = append(kept, item)
 	}
