@@ -45,12 +45,27 @@ func quoteList(items []string) string {
 func BuildPost(weekStart, weekEnd, publishTime time.Time, body string) Post {
 	slug := fmt.Sprintf("security-digest-%s", weekStart.Format("2006-01-02"))
 	title := fmt.Sprintf("Security Digest: Week of %s", formatWeekRange(weekStart, weekEnd))
+	return buildPage(slug, title, publishTime, false, body)
+}
 
+// BuildDryRunPost builds a throwaway page bundle for testing the git/PR
+// plumbing without any fetching or LLM calls. draft: true so that even if
+// it were accidentally merged, Hugo would never render it on the live site.
+func BuildDryRunPost(now time.Time) Post {
+	slug := fmt.Sprintf("huginn-dry-run-%s", now.Format("2006-01-02-150405"))
+	title := "Huginn dry run (do not merge)"
+	body := "This is a placeholder post from a huginn dry run: it tests the git " +
+		"commit, push and pull request steps without calling the LLM or spending " +
+		"anything. Close this PR instead of merging it."
+	return buildPage(slug, title, now, true, body)
+}
+
+func buildPage(slug, title string, publishTime time.Time, draft bool, body string) Post {
 	var fm strings.Builder
 	fm.WriteString("---\n\n")
 	fmt.Fprintf(&fm, "title: %q\n", title)
 	fmt.Fprintf(&fm, "date: %s\n", publishTime.Format(time.RFC3339))
-	fm.WriteString("draft: false\n")
+	fmt.Fprintf(&fm, "draft: %t\n", draft)
 	fmt.Fprintf(&fm, "author: %q\n", Author)
 	fmt.Fprintf(&fm, "categories: %s\n", quoteList([]string{Category}))
 	fmt.Fprintf(&fm, "tags: %s\n", quoteList(Tags))

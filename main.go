@@ -34,24 +34,42 @@ func main() {
 	blogPath := flag.String("blog-path", "./blog", "path to the checked-out blog repo")
 	ledgerPath := flag.String("ledger", "data/seen.json", "path to the published-stories ledger")
 	summaryPath := flag.String("summary", os.Getenv("GITHUB_STEP_SUMMARY"), "path to write a run summary to (Markdown); empty disables it")
+	dryRun := flag.Bool("dry-run", false, "skip fetching and the LLM calls entirely; write a fixed placeholder post so the git/PR plumbing can be tested for free")
 	flag.Parse()
 
-	if err := run(*feedsPath, *blogPath, *ledgerPath, *summaryPath); err != nil {
+	if err := run(*feedsPath, *blogPath, *ledgerPath, *summaryPath, *dryRun); err != nil {
 		slog.Error("run failed", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(feedsPath, blogPath, ledgerPath, summaryPath string) error {
+func run(feedsPath, blogPath, ledgerPath, summaryPath string, dryRun bool) error {
 	sum := &summary{}
 	defer sum.flush(summaryPath)
+
+	now := time.Now().UTC()
+
+	if dryRun {
+		slog.Info("dry run: skipping fetch and LLM calls, writing a placeholder post to test git/PR plumbing")
+		sum.weekStart, sum.weekEnd = now, now
+		post := publish.BuildDryRunPost(now)
+		outPath := filepath.Join(blogPath, post.RelPath)
+		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(outPath, []byte(post.Content), 0o644); err != nil {
+			return err
+		}
+		sum.postPath = post.RelPath
+		slog.Info("wrote dry-run placeholder post", "path", outPath)
+		return nil // deliberately does not touch the ledger: this content never happened
+	}
 
 	cfg, err := fetch.LoadConfig(feedsPath)
 	if err != nil {
 		return err
 	}
 
-	now := time.Now().UTC()
 	weekStart := now.AddDate(0, 0, -cfg.WindowDays)
 	sum.weekStart, sum.weekEnd = weekStart, now
 

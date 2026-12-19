@@ -3,7 +3,12 @@ name: Weekly Digest
 on:
   schedule:
     - cron: "0 18 * * 0" # Sunday 18:00 UTC
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Test the git/PR plumbing only: no fetching, no LLM calls, zero cost"
+        type: boolean
+        default: false
 
 permissions:
   contents: write # huginn needs to push its own ledger file back to main
@@ -30,7 +35,7 @@ jobs:
       - name: Run digest pipeline
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: go run . -feeds feeds.yaml -blog-path ./blog -ledger data/seen.json
+        run: go run . -feeds feeds.yaml -blog-path ./blog -ledger data/seen.json -dry-run=${{ inputs.dry_run == true }}
 
       - name: Commit updated ledger (huginn's own repo, no PR, just bookkeeping)
         run: |
@@ -47,6 +52,7 @@ jobs:
       - name: Open PR against the blog repo if a post was written
         env:
           GH_TOKEN: ${{ secrets.BLOG_REPO_PAT }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
         working-directory: blog
         run: |
           if [ -z "$(git status --porcelain)" ]; then
@@ -54,16 +60,22 @@ jobs:
             exit 0
           fi
 
-          BRANCH="digest/$(date -u +%Y-%m-%d)"
+          STAMP="$(date -u +%Y-%m-%d-%H%M%S)"
+          if [ "$DRY_RUN" = "true" ]; then
+            BRANCH="huginn-dry-run/$STAMP"
+            TITLE="[TEST, do not merge] huginn dry run $STAMP"
+            BODY="Dry run from huginn: tests the git/PR plumbing only, no LLM call was made. Close this, don't merge it."
+          else
+            BRANCH="digest/$STAMP"
+            TITLE="Weekly security digest: $(date -u +%Y-%m-%d)"
+            BODY="Automated weekly digest from huginn (https://github.com/MALTOisHERE/huginn). Review before merging."
+          fi
+
           git checkout -b "$BRANCH"
           git config user.name "huginn-bot"
           git config user.email "huginn-bot@users.noreply.github.com"
           git add content/post
-          git commit -m "Add weekly security digest ($(date -u +%Y-%m-%d))"
+          git commit -m "$TITLE"
           git push origin "$BRANCH"
-          PR_URL=$(gh pr create \
-            --title "Weekly security digest: $(date -u +%Y-%m-%d)" \
-            --body "Automated weekly digest from huginn (https://github.com/MALTOisHERE/huginn). Review before merging." \
-            --base master \
-            --head "$BRANCH")
+          PR_URL=$(gh pr create --title "$TITLE" --body "$BODY" --base master --head "$BRANCH")
           echo "- PR opened: $PR_URL" >> "$GITHUB_STEP_SUMMARY"
