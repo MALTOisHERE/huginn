@@ -17,9 +17,20 @@ import (
 const (
 	model              = anthropic.ModelClaudeSonnet5_5
 	maxFullTextPerItem = 3000
-	draftMaxTokens     = 4096
-	reviseMaxTokens    = 4096
+	draftMaxTokens     = 8192
+	reviseMaxTokens    = 8192
 )
+
+// This model defaults to adaptive thinking when the Thinking param is
+// omitted, and thinking tokens count against MaxTokens. On a real run that
+// burned the entire 4096-token budget on invisible reasoning and returned
+// zero text (stop_reason "max_tokens", block_types ["thinking"]). Drafting
+// and revising a digest is synthesis, not a task that needs deep reasoning,
+// so thinking is disabled outright rather than just raised, both for
+// predictability and because invisible reasoning tokens still cost money.
+var noThinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &disabledThinking}
+
+var disabledThinking = anthropic.NewThinkingConfigDisabledParam()
 
 const systemPromptDraft = `You are writing the weekly security news digest for a personal
 cybersecurity blog, read by other security practitioners.
@@ -98,6 +109,7 @@ func Generate(ctx context.Context, client anthropic.Client, items []fetch.Item, 
 	draftResp, err := client.Messages.New(ctx, anthropic.MessageNewParams{
 		Model:     model,
 		MaxTokens: draftMaxTokens,
+		Thinking:  noThinking,
 		System:    []anthropic.TextBlockParam{{Text: systemPromptDraft}},
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock(draftUser)),
@@ -114,6 +126,7 @@ func Generate(ctx context.Context, client anthropic.Client, items []fetch.Item, 
 	reviseResp, err := client.Messages.New(ctx, anthropic.MessageNewParams{
 		Model:     model,
 		MaxTokens: reviseMaxTokens,
+		Thinking:  noThinking,
 		System:    []anthropic.TextBlockParam{{Text: systemPromptRevise}},
 		Messages: []anthropic.MessageParam{
 			anthropic.NewUserMessage(anthropic.NewTextBlock("Draft to review and correct:\n\n" + draft)),
