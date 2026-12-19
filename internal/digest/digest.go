@@ -108,7 +108,7 @@ func Generate(ctx context.Context, client anthropic.Client, items []fetch.Item, 
 	}
 	draft := extractText(draftResp)
 	if draft == "" {
-		return "", fmt.Errorf("draft call returned no text content")
+		return "", fmt.Errorf("draft call returned no text content: %s", diagnose(draftResp))
 	}
 
 	reviseResp, err := client.Messages.New(ctx, anthropic.MessageNewParams{
@@ -124,10 +124,23 @@ func Generate(ctx context.Context, client anthropic.Client, items []fetch.Item, 
 	}
 	final := extractText(reviseResp)
 	if final == "" {
-		return "", fmt.Errorf("revise call returned no text content")
+		return "", fmt.Errorf("revise call returned no text content: %s", diagnose(reviseResp))
 	}
 
 	return final, nil
+}
+
+// diagnose explains why a response had no text content: the stop reason
+// (refusal, max_tokens, model_context_window_exceeded, ...) and what block
+// types actually came back, so a failure says why instead of just that it
+// happened.
+func diagnose(msg *anthropic.Message) string {
+	types := make([]string, len(msg.Content))
+	for i, block := range msg.Content {
+		types[i] = block.Type
+	}
+	return fmt.Sprintf("stop_reason=%q input_tokens=%d output_tokens=%d block_types=%v",
+		msg.StopReason, msg.Usage.InputTokens, msg.Usage.OutputTokens, types)
 }
 
 func extractText(msg *anthropic.Message) string {
