@@ -10,6 +10,7 @@ package ledger
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/MALTOisHERE/huginn/internal/fetch"
@@ -42,6 +43,9 @@ func Load(path string) ([]Entry, error) {
 func Save(path string, entries []Entry) error {
 	data, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(path, data, 0o644)

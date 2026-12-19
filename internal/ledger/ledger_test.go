@@ -80,7 +80,9 @@ func TestRecordDoesNotDuplicateAnEntryAlreadyPresent(t *testing.T) {
 }
 
 func TestSaveLoadRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "seen.json")
+	// Nested, non-existent directory: regression test for a real bug where
+	// Save failed on the very first run because "data/" didn't exist yet.
+	path := filepath.Join(t.TempDir(), "data", "seen.json")
 	now := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
 	original := []Entry{{ID: "a", SeenAt: now}, {ID: "b", SeenAt: now}}
 
