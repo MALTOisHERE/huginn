@@ -33,7 +33,10 @@ var noThinking = anthropic.ThinkingConfigParamUnion{OfBetweenTools: &betweenTool
 
 var betweenToolsThinking = anthropic.NewThinkingConfigBetweenToolsParam()
 
-const titleLinePrefix = "TITLE: "
+const (
+	titleLinePrefix       = "TITLE: "
+	descriptionLinePrefix = "DESCRIPTION: "
+)
 
 const systemPromptDraft = `You are writing the weekly security news digest for a personal
 cybersecurity blog, read by other security practitioners.
@@ -57,14 +60,20 @@ Hard rules:
   include a top-level title heading in the body, the publisher adds one.
 - Write in plain, direct sentences. No filler adjectives.
 
-Title: the very first line of your output must be exactly "TITLE: " followed
-by a natural, specific headline for the whole week, like a real security
-outlet would write (The Hacker News, Krebs on Security), not a template like
-"Weekly Digest: Week of ...". Lead with whatever single story is the week's
-biggest one; the rest of the digest covers the others. Specific, not generic:
-name the product, the CVE, or the actor, not "major vulnerability discovered".
-Under 70 characters where possible. No em-dash. Then a blank line, then the
-body starting with the first "## " section heading.`
+Title and description: the first two lines of your output must be exactly:
+TITLE: <headline>
+DESCRIPTION: <one sentence>
+The title is a natural, specific headline for the whole week, like a real
+security outlet would write (The Hacker News, Krebs on Security), not a
+template like "Weekly Digest: Week of ...". Lead with whatever single story
+is the week's biggest one; the rest of the digest covers the others.
+Specific, not generic: name the product, the CVE, or the actor, not "major
+vulnerability discovered". Under 70 characters where possible.
+The description is one sentence (under 160 characters) summarizing the
+week's actual content for a social/search preview, specific in the same way,
+not a reused boilerplate line.
+Neither line uses an em-dash. After both lines, a blank line, then the body
+starting with the first "## " section heading.`
 
 const systemPromptRevise = `You are editing a draft of a weekly security news digest before it goes
 on a public blog read by security practitioners.
@@ -78,14 +87,15 @@ Review the draft against this checklist and rewrite anything that fails it:
 3. No em-dashes anywhere, including in the title line.
 4. Tone must read like one practitioner briefing another, not a marketing
    blog or a listicle.
-5. The title line (starting with "TITLE: ") must be specific and natural,
-   not a template. If it's generic ("Weekly Security Roundup") or templated
-   ("Digest: Week of ..."), rewrite it to name the week's actual lead story.
+5. The TITLE and DESCRIPTION lines must be specific and natural, not a
+   template. If either is generic ("Weekly Security Roundup") or templated
+   ("Digest: Week of ..."), rewrite it to name the week's actual content.
 6. Keep the three-section structure and Markdown formatting from the draft.
    Do not add a second, duplicate title heading in the body.
 
-Output the corrected "TITLE: " line, a blank line, then the Markdown body.
-Nothing else: no preamble, no explanation of what you changed.`
+Output the corrected "TITLE: " line, then the "DESCRIPTION: " line, a blank
+line, then the Markdown body. Nothing else: no preamble, no explanation of
+what you changed.`
 
 func truncate(s string, n int) string {
 	r := []rune(s)
@@ -111,10 +121,25 @@ func buildItemsBlock(items []fetch.Item) string {
 	return b.String()
 }
 
-// Generate drafts, then revises, the digest for the given window. Returns
-// a natural, content-driven title (the model's "TITLE: " line) and the
-// Markdown body with no frontmatter and no top-level title heading.
-func Generate(ctx context.Context, client anthropic.Client, items []fetch.Item, weekStart, weekEnd time.Time) (title, body string, err error) {
+// Result is what a digest run produced, plus enough usage data to estimate
+// its cost against the project's budget ceiling.
+type Result struct {
+	// Title and Description are natural, content-driven (the model's own
+	// "TITLE: "/"DESCRIPTION: " lines), empty if the model didn't follow the
+	// format; the caller falls back to deterministic values rather than
+	// failing the run over it.
+	Title       string
+	Description string
+	// Body is Markdown with no frontmatter and no top-level title heading.
+	Body string
+	// InputTokens and OutputTokens are summed across the draft and revise
+	// calls.
+	InputTokens  int64
+	OutputTokens int64
+}
+
+// Generate drafts, then revises, the digest for the given window.
+func Generate(ctx context.Context, client anthropic.Client, items []fetch.Item, weekStart, weekEnd time.Time) (Result, error) {
 	itemsBlock := buildItemsBlock(items)
 
 	draftUser := fmt.Sprintf(
@@ -132,11 +157,11 @@ func Generate(ctx context.Context, client anthropic.Client, items []fetch.Item, 
 		},
 	})
 	if err != nil {
-		return "", "", fmt.Errorf("draft call: %w", err)
+		return Result{}, fmt.Errorf("draft call: %w", err)
 	}
 	draft := extractText(draftResp)
 	if draft == "" {
-		return "", "", fmt.Errorf("draft call returned no text content: %s", diagnose(draftResp))
+		return Result{}, fmt.Errorf("draft call returned no text content: %s", diagnose(draftResp))
 	}
 
 	reviseResp, err := client.Messages.New(ctx, anthropic.MessageNewParams{
@@ -149,32 +174,46 @@ func Generate(ctx context.Context, client anthropic.Client, items []fetch.Item, 
 		},
 	})
 	if err != nil {
-		return "", "", fmt.Errorf("revise call: %w", err)
+		return Result{}, fmt.Errorf("revise call: %w", err)
 	}
 	final := extractText(reviseResp)
 	if final == "" {
-		return "", "", fmt.Errorf("revise call returned no text content: %s", diagnose(reviseResp))
+		return Result{}, fmt.Errorf("revise call returned no text content: %s", diagnose(reviseResp))
 	}
 
-	title, body = splitTitleLine(final)
-	return title, body, nil
+	title, description, body := splitHeaderLines(final)
+	return Result{
+		Title:        title,
+		Description:  description,
+		Body:         body,
+		InputTokens:  draftResp.Usage.InputTokens + reviseResp.Usage.InputTokens,
+		OutputTokens: draftResp.Usage.OutputTokens + reviseResp.Usage.OutputTokens,
+	}, nil
 }
 
-// splitTitleLine pulls the "TITLE: " line off the front of the model's
-// output. If the model didn't follow the format, title comes back empty and
-// the caller falls back to a deterministic title rather than failing.
-func splitTitleLine(text string) (title, body string) {
-	const prefix = titleLinePrefix
-	if !strings.HasPrefix(text, prefix) {
-		return "", text
-	}
+// splitHeaderLines pulls the "TITLE: " and "DESCRIPTION: " lines off the
+// front of the model's output. Either comes back empty if the model didn't
+// follow the format, which tells the caller to fall back to a deterministic
+// value rather than failing the run.
+func splitHeaderLines(text string) (title, description, body string) {
 	firstLine, rest, found := strings.Cut(text, "\n")
-	if !found {
-		return "", text
+	if !found || !strings.HasPrefix(firstLine, titleLinePrefix) {
+		return "", "", text
 	}
-	title = strings.TrimSpace(strings.TrimPrefix(firstLine, prefix))
-	title = strings.Trim(title, `"`)
-	return title, strings.TrimSpace(rest)
+	title = cleanHeaderValue(firstLine, titleLinePrefix)
+	rest = strings.TrimLeft(rest, "\n")
+
+	secondLine, bodyRest, found := strings.Cut(rest, "\n")
+	if !found || !strings.HasPrefix(secondLine, descriptionLinePrefix) {
+		return title, "", rest
+	}
+	description = cleanHeaderValue(secondLine, descriptionLinePrefix)
+	return title, description, strings.TrimSpace(bodyRest)
+}
+
+func cleanHeaderValue(line, prefix string) string {
+	value := strings.TrimSpace(strings.TrimPrefix(line, prefix))
+	return strings.Trim(value, `"`)
 }
 
 // diagnose explains why a response had no text content: the stop reason

@@ -2,35 +2,57 @@ package digest
 
 import "testing"
 
-func TestSplitTitleLine(t *testing.T) {
-	text := "TITLE: NemesIIS Worm Exploits Critical IIS Flaw\n\n## New CVEs & Patches\n\nBody text."
-	title, body := splitTitleLine(text)
+func TestSplitHeaderLines(t *testing.T) {
+	text := "TITLE: NemesIIS Worm Exploits Critical IIS Flaw\n" +
+		"DESCRIPTION: A worm is exploiting a critical IIS flaw across government servers.\n\n" +
+		"## New CVEs & Patches\n\nBody text."
+	title, description, body := splitHeaderLines(text)
 	if title != "NemesIIS Worm Exploits Critical IIS Flaw" {
 		t.Fatalf("unexpected title: %q", title)
+	}
+	if description != "A worm is exploiting a critical IIS flaw across government servers." {
+		t.Fatalf("unexpected description: %q", description)
 	}
 	if body != "## New CVEs & Patches\n\nBody text." {
 		t.Fatalf("unexpected body: %q", body)
 	}
 }
 
-func TestSplitTitleLineStripsQuotes(t *testing.T) {
-	text := `TITLE: "A Quoted Headline"` + "\n\nBody."
-	title, _ := splitTitleLine(text)
+func TestSplitHeaderLinesStripsQuotes(t *testing.T) {
+	text := `TITLE: "A Quoted Headline"` + "\n" + `DESCRIPTION: "A quoted description."` + "\n\nBody."
+	title, description, _ := splitHeaderLines(text)
 	if title != "A Quoted Headline" {
-		t.Fatalf("expected quotes stripped, got: %q", title)
+		t.Fatalf("expected quotes stripped from title, got: %q", title)
+	}
+	if description != "A quoted description." {
+		t.Fatalf("expected quotes stripped from description, got: %q", description)
 	}
 }
 
-// Regression guard: if the model ignores the format, callers must get an
-// empty title (triggering the deterministic fallback in publish.BuildPost),
-// not a broken one.
-func TestSplitTitleLineFallsBackWhenMissing(t *testing.T) {
+// Regression guard: if the model ignores the format, callers must get back
+// empty title/description (triggering the deterministic fallbacks in
+// publish.BuildPost), not a broken one.
+func TestSplitHeaderLinesFallsBackWhenMissing(t *testing.T) {
 	text := "## New CVEs & Patches\n\nNo title line here."
-	title, body := splitTitleLine(text)
-	if title != "" {
-		t.Fatalf("expected empty title when format is missing, got: %q", title)
+	title, description, body := splitHeaderLines(text)
+	if title != "" || description != "" {
+		t.Fatalf("expected empty title/description when format is missing, got %q / %q", title, description)
 	}
 	if body != text {
 		t.Fatalf("expected body unchanged when no title line, got: %q", body)
+	}
+}
+
+func TestSplitHeaderLinesTitleOnlyNoDescription(t *testing.T) {
+	text := "TITLE: Just A Title\n\n## Section\n\nBody."
+	title, description, body := splitHeaderLines(text)
+	if title != "Just A Title" {
+		t.Fatalf("unexpected title: %q", title)
+	}
+	if description != "" {
+		t.Fatalf("expected empty description when model skipped it, got: %q", description)
+	}
+	if body != "## Section\n\nBody." {
+		t.Fatalf("unexpected body: %q", body)
 	}
 }

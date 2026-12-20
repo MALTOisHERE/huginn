@@ -114,12 +114,13 @@ func run(feedsPath, blogPath, ledgerPath, summaryPath string, dryRun bool) error
 
 	client := anthropic.NewClient()
 	ctx := context.Background()
-	title, body, err := digest.Generate(ctx, client, selected, weekStart, now)
+	result, err := digest.Generate(ctx, client, selected, weekStart, now)
 	if err != nil {
 		return err
 	}
+	sum.inputTokens, sum.outputTokens = result.InputTokens, result.OutputTokens
 
-	post := publish.BuildPost(weekStart, now, now, title, body)
+	post := publish.BuildPost(weekStart, now, now, result.Title, result.Description, result.Body)
 	outPath := filepath.Join(blogPath, post.RelPath)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return err
@@ -149,14 +150,24 @@ func countSubstantive(items []fetch.Item) int {
 	return count
 }
 
+// Sonnet 5.5 pricing, used only for a rough per-run cost estimate in the
+// summary so spend against the $5/month ceiling can be eyeballed from the
+// Actions run page instead of calculated by hand.
+// https://platform.claude.com/docs/en/models/sonnet-5-5/overview
+const (
+	dollarsPerMTokInput  = 2.0
+	dollarsPerMTokOutput = 10.0
+)
+
 // summary accumulates the numbers worth showing on the Actions run page
 // instead of making someone read through the full log.
 type summary struct {
-	weekStart, weekEnd    time.Time
-	fetched, afterDedupe  int
-	widened               bool
-	substantive, selected int
-	postPath              string
+	weekStart, weekEnd        time.Time
+	fetched, afterDedupe      int
+	widened                   bool
+	substantive, selected     int
+	postPath                  string
+	inputTokens, outputTokens int64
 }
 
 func (s *summary) flush(path string) {
@@ -179,6 +190,9 @@ func (s *summary) flush(path string) {
 	if s.postPath != "" {
 		fmt.Fprintf(f, "- Selected for the digest: %d\n", s.selected)
 		fmt.Fprintf(f, "- Wrote `%s`, see the PR step below for the link\n", s.postPath)
+		cost := float64(s.inputTokens)/1e6*dollarsPerMTokInput + float64(s.outputTokens)/1e6*dollarsPerMTokOutput
+		fmt.Fprintf(f, "- LLM usage this run: %d input tokens, %d output tokens, about $%.4f (budget ceiling: $5/month)\n",
+			s.inputTokens, s.outputTokens, cost)
 	} else {
 		fmt.Fprintf(f, "- Nothing new and substantive this week, no post written, no PR opened\n")
 	}

@@ -6,15 +6,52 @@ package publish
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
 
 const (
-	Author      = "Mohamed AIT OUAARAB"
-	Category    = "Security News"
-	Description = "This week's CVEs, breaches, and security research, summarized for practitioners."
+	Author   = "Mohamed AIT OUAARAB"
+	Category = "Security News"
+	// DefaultDescription is used only when the model didn't produce a
+	// per-post description (the expected case is every post gets its own).
+	DefaultDescription = "This week's CVEs, breaches, and security research, summarized for practitioners."
 )
+
+// cveIDPattern matches a bare CVE ID so it can be turned into a link to its
+// NVD page.
+var cveIDPattern = regexp.MustCompile(`\bCVE-\d{4}-\d{4,}\b`)
+
+// linkCVEIDs wraps every CVE ID mention in a Markdown link to its NVD page,
+// skipping one already inside a link (as the text of "[CVE-...]" or inside
+// a "](...CVE-...)" URL) so a CVE the model already linked doesn't end up
+// double-wrapped.
+func linkCVEIDs(body string) string {
+	matches := cveIDPattern.FindAllStringIndex(body, -1)
+	if matches == nil {
+		return body
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range matches {
+		start, end := m[0], m[1]
+		if start > 0 && body[start-1] == '[' {
+			continue // already link text: "[CVE-...]"
+		}
+		// Inside an existing link target, e.g. "](https://.../CVE-...)", if
+		// the nearest "](" before this match is closer than the nearest ")".
+		if strings.LastIndex(body[:start], "](") > strings.LastIndex(body[:start], ")") {
+			continue
+		}
+		id := body[start:end]
+		b.WriteString(body[last:start])
+		fmt.Fprintf(&b, "[%s](https://nvd.nist.gov/vuln/detail/%s)", id, id)
+		last = end
+	}
+	b.WriteString(body[last:])
+	return b.String()
+}
 
 var Tags = []string{"cybersecurity", "weekly-digest", "news"}
 
@@ -41,16 +78,20 @@ func quoteList(items []string) string {
 }
 
 // BuildPost assembles the frontmatter and body for a weekly digest covering
-// [weekStart, weekEnd], publishing at publishTime. title is the natural,
-// content-driven headline the digest step generated; if it's empty (the
-// model didn't follow the expected format), a deterministic fallback title
-// is used so the post still has something sensible instead of failing.
-func BuildPost(weekStart, weekEnd, publishTime time.Time, title, body string) Post {
+// [weekStart, weekEnd], publishing at publishTime. title and description are
+// the natural, content-driven values the digest step generated; either
+// falls back to a deterministic default if empty (the model didn't follow
+// the expected format), so the post still has something sensible instead of
+// failing the run over it.
+func BuildPost(weekStart, weekEnd, publishTime time.Time, title, description, body string) Post {
 	slug := fmt.Sprintf("security-digest-%s", weekStart.Format("2006-01-02"))
 	if title == "" {
 		title = fmt.Sprintf("Security Digest: Week of %s", formatWeekRange(weekStart, weekEnd))
 	}
-	return buildPage(slug, title, publishTime, false, body)
+	if description == "" {
+		description = DefaultDescription
+	}
+	return buildPage(slug, title, description, publishTime, false, linkCVEIDs(body))
 }
 
 // BuildDryRunPost builds a throwaway page bundle for testing the git/PR
@@ -62,10 +103,10 @@ func BuildDryRunPost(now time.Time) Post {
 	body := "This is a placeholder post from a huginn dry run: it tests the git " +
 		"commit, push and pull request steps without calling the LLM or spending " +
 		"anything. Close this PR instead of merging it."
-	return buildPage(slug, title, now, true, body)
+	return buildPage(slug, title, DefaultDescription, now, true, body)
 }
 
-func buildPage(slug, title string, publishTime time.Time, draft bool, body string) Post {
+func buildPage(slug, title, description string, publishTime time.Time, draft bool, body string) Post {
 	var fm strings.Builder
 	fm.WriteString("---\n\n")
 	fmt.Fprintf(&fm, "title: %q\n", title)
@@ -74,7 +115,7 @@ func buildPage(slug, title string, publishTime time.Time, draft bool, body strin
 	fmt.Fprintf(&fm, "author: %q\n", Author)
 	fmt.Fprintf(&fm, "categories: %s\n", quoteList([]string{Category}))
 	fmt.Fprintf(&fm, "tags: %s\n", quoteList(Tags))
-	fmt.Fprintf(&fm, "description: %q\n", Description)
+	fmt.Fprintf(&fm, "description: %q\n", description)
 	fm.WriteString("\n---\n\n")
 	// No "# title" heading here: the theme already renders the title from
 	// frontmatter. Adding one duplicated it, visibly, right at the top of
