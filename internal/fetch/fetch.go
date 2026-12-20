@@ -19,12 +19,15 @@ import (
 
 const (
 	userAgent            = "huginn-digest-bot/1.0 (+https://blog.malto.icu)"
-	nvdAPIURL            = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 	articleFetchTimeout  = 15 * time.Second
 	substantiveTextRunes = 400
 	nvdPageSize          = 200
 	nvdDateLayout        = "2006-01-02T15:04:05.000"
 )
+
+// nvdAPIURL is a var, not a const, so tests can point it at an
+// httptest.Server instead of the real NVD API.
+var nvdAPIURL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 
 // Item is one candidate news item: an article or a CVE record.
 type Item struct {
@@ -125,7 +128,72 @@ func extractArticleText(articleURL string) string {
 		slog.Warn("article extraction failed", "url", articleURL, "err", err)
 		return ""
 	}
-	return strings.TrimSpace(article.TextContent)
+	return cleanArticleText(article.TextContent)
+}
+
+// boilerplatePhrases are substrings (checked case-insensitively) that mark a
+// line as site chrome rather than article content: newsletter prompts,
+// social-follow nagging, cookie notices, and similar cruft that
+// go-readability's content extraction doesn't always strip. Removing these
+// before the text reaches the model means fewer tokens spent on text that
+// was never going into the digest anyway.
+var boilerplatePhrases = []string{
+	"subscribe to our newsletter",
+	"sign up for our newsletter",
+	"sign up for the newsletter",
+	"follow us on",
+	"share this article",
+	"share this post",
+	"related articles",
+	"related posts",
+	"read more:",
+	"advertisement",
+	"sponsored content",
+	"this site uses cookies",
+	"we use cookies",
+	"accept cookies",
+	"download the app",
+	"click here to",
+}
+
+// cleanArticleText strips known boilerplate lines and collapses excess
+// blank lines from extracted article text, on top of whatever
+// go-readability's own content extraction already removed.
+func cleanArticleText(text string) string {
+	lines := strings.Split(text, "\n")
+	kept := make([]string, 0, len(lines))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			kept = append(kept, "")
+			continue
+		}
+		if isBoilerplateLine(trimmed) {
+			continue
+		}
+		kept = append(kept, trimmed)
+	}
+	return collapseBlankLines(strings.Join(kept, "\n"))
+}
+
+func isBoilerplateLine(line string) bool {
+	lower := strings.ToLower(line)
+	for _, phrase := range boilerplatePhrases {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// collapseBlankLines turns runs of 2+ blank lines (left behind once
+// boilerplate lines are removed) into a single blank line, then trims the
+// result.
+func collapseBlankLines(text string) string {
+	for strings.Contains(text, "\n\n\n") {
+		text = strings.ReplaceAll(text, "\n\n\n", "\n\n")
+	}
+	return strings.TrimSpace(text)
 }
 
 // FetchRSSItems pulls entries from one feed, published on or after windowStart.
@@ -242,6 +310,15 @@ func severityBandsAtOrAbove(minCVSS float64) []string {
 	return selected
 }
 
+// nvdMaxAttempts and nvdRetryBackoff: NVD's unauthenticated rate limit is
+// tight enough that a 429, or just a transient blip, is routine rather than
+// exceptional. Without a retry here, one bad page silently truncates that
+// whole severity band's results (the caller moves on rather than failing
+// the run, which is graceful but loses real CVEs for nothing).
+const nvdMaxAttempts = 3
+
+var nvdRetryBackoff = 2 * time.Second
+
 func fetchNVDPage(severity string, windowStart, windowEnd time.Time, startIndex int) (*nvdResponse, error) {
 	q := url.Values{}
 	q.Set("pubStartDate", windowStart.UTC().Format(nvdDateLayout))
@@ -256,20 +333,41 @@ func fetchNVDPage(severity string, windowStart, windowEnd time.Time, startIndex 
 	}
 	req.Header.Set("User-Agent", userAgent)
 
+	var lastErr error
+	for attempt := 1; attempt <= nvdMaxAttempts; attempt++ {
+		parsed, retryable, err := doNVDRequest(req)
+		if err == nil {
+			return parsed, nil
+		}
+		lastErr = err
+		if !retryable || attempt == nvdMaxAttempts {
+			break
+		}
+		slog.Warn("NVD request failed, retrying", "severity", severity, "startIndex", startIndex, "attempt", attempt, "err", err)
+		time.Sleep(nvdRetryBackoff * time.Duration(attempt))
+	}
+	return nil, lastErr
+}
+
+// doNVDRequest makes one attempt. retryable is true for connection errors,
+// 429, and 5xx: failures another attempt could plausibly fix. A 4xx other
+// than 429 means the request itself is wrong, so retrying won't help.
+func doNVDRequest(req *http.Request) (parsed *nvdResponse, retryable bool, err error) {
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("NVD returned status %d", resp.StatusCode)
+		retryable := resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500
+		return nil, retryable, fmt.Errorf("NVD returned status %d", resp.StatusCode)
 	}
 
-	var parsed nvdResponse
-	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
-		return nil, fmt.Errorf("decode NVD response: %w", err)
+	var result nvdResponse
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, false, fmt.Errorf("decode NVD response: %w", err)
 	}
-	return &parsed, nil
+	return &result, false, nil
 }
 
 // FetchNVDItems pulls CVEs published in [windowStart, windowEnd] with a
