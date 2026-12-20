@@ -65,7 +65,18 @@ jobs:
           git add content/post
           git commit -m "$TITLE"
           git push origin "$BRANCH"
-          PR_URL=$(gh pr create --title "$TITLE" --body "$BODY" --base master --head "$BRANCH")
+
+          # Not "gh pr create": that goes through GitHub's GraphQL API, which
+          # has rejected fine-grained PATs on createPullRequest even with the
+          # right REST permission granted (a known platform rough edge, not
+          # a config mistake on our end). The REST endpoint below does not
+          # have this problem.
+          PR_URL=$(gh api "repos/MALTOisHERE/blog/pulls" \
+            -f title="$TITLE" \
+            -f body="$BODY" \
+            -f head="$BRANCH" \
+            -f base="master" \
+            --jq .html_url)
           echo "- PR opened: $PR_URL" >> "$GITHUB_STEP_SUMMARY"
 
       # Only reached if the PR step above actually succeeded. The ledger
