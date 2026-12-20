@@ -9,29 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anthropics/anthropic-sdk-go"
-
 	"github.com/MALTOisHERE/huginn/internal/fetch"
+	"github.com/MALTOisHERE/huginn/internal/llm"
 )
 
-const (
-	model              = anthropic.ModelClaudeSonnet5_5
-	maxFullTextPerItem = 3000
-	draftMaxTokens     = 8192
-	reviseMaxTokens    = 8192
-)
-
-// This model defaults to adaptive thinking when the Thinking param is
-// omitted, and thinking tokens count against MaxTokens. On a real run that
-// burned the entire 4096-token budget on invisible reasoning and returned
-// zero text (stop_reason "max_tokens", block_types ["thinking"]). This model
-// does not support {"type": "disabled"} (the API rejects it with a 400:
-// "To turn thinking off on this model, send... between_tools instead...
-// The model does not think before responding"), so between_tools is this
-// model's actual "off" switch, not a tool-use-specific mode.
-var noThinking = anthropic.ThinkingConfigParamUnion{OfBetweenTools: &betweenToolsThinking}
-
-var betweenToolsThinking = anthropic.NewThinkingConfigBetweenToolsParam()
+const maxFullTextPerItem = 3000
 
 const (
 	titleLinePrefix       = "TITLE: "
@@ -138,8 +120,10 @@ type Result struct {
 	OutputTokens int64
 }
 
-// Generate drafts, then revises, the digest for the given window.
-func Generate(ctx context.Context, client anthropic.Client, items []fetch.Item, weekStart, weekEnd time.Time) (Result, error) {
+// Generate drafts, then revises, the digest for the given window. provider
+// is whatever llm.Provider is configured (DeepSeek today); this function
+// has no provider-specific knowledge beyond the prompts themselves.
+func Generate(ctx context.Context, provider llm.Provider, items []fetch.Item, weekStart, weekEnd time.Time) (Result, error) {
 	itemsBlock := buildItemsBlock(items)
 
 	draftUser := fmt.Sprintf(
@@ -147,47 +131,23 @@ func Generate(ctx context.Context, client anthropic.Client, items []fetch.Item, 
 		weekStart.Format("2006-01-02"), weekEnd.Format("2006-01-02"), itemsBlock,
 	)
 
-	draftResp, err := client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:     model,
-		MaxTokens: draftMaxTokens,
-		Thinking:  noThinking,
-		System:    []anthropic.TextBlockParam{{Text: systemPromptDraft}},
-		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock(draftUser)),
-		},
-	})
+	draftResp, err := provider.Complete(ctx, systemPromptDraft, draftUser)
 	if err != nil {
 		return Result{}, fmt.Errorf("draft call: %w", err)
 	}
-	draft := extractText(draftResp)
-	if draft == "" {
-		return Result{}, fmt.Errorf("draft call returned no text content: %s", diagnose(draftResp))
-	}
 
-	reviseResp, err := client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:     model,
-		MaxTokens: reviseMaxTokens,
-		Thinking:  noThinking,
-		System:    []anthropic.TextBlockParam{{Text: systemPromptRevise}},
-		Messages: []anthropic.MessageParam{
-			anthropic.NewUserMessage(anthropic.NewTextBlock("Draft to review and correct:\n\n" + draft)),
-		},
-	})
+	reviseResp, err := provider.Complete(ctx, systemPromptRevise, "Draft to review and correct:\n\n"+draftResp.Text)
 	if err != nil {
 		return Result{}, fmt.Errorf("revise call: %w", err)
 	}
-	final := extractText(reviseResp)
-	if final == "" {
-		return Result{}, fmt.Errorf("revise call returned no text content: %s", diagnose(reviseResp))
-	}
 
-	title, description, body := splitHeaderLines(final)
+	title, description, body := splitHeaderLines(reviseResp.Text)
 	return Result{
 		Title:        title,
 		Description:  description,
 		Body:         body,
-		InputTokens:  draftResp.Usage.InputTokens + reviseResp.Usage.InputTokens,
-		OutputTokens: draftResp.Usage.OutputTokens + reviseResp.Usage.OutputTokens,
+		InputTokens:  draftResp.InputTokens + reviseResp.InputTokens,
+		OutputTokens: draftResp.OutputTokens + reviseResp.OutputTokens,
 	}, nil
 }
 
@@ -214,27 +174,4 @@ func splitHeaderLines(text string) (title, description, body string) {
 func cleanHeaderValue(line, prefix string) string {
 	value := strings.TrimSpace(strings.TrimPrefix(line, prefix))
 	return strings.Trim(value, `"`)
-}
-
-// diagnose explains why a response had no text content: the stop reason
-// (refusal, max_tokens, model_context_window_exceeded, ...) and what block
-// types actually came back, so a failure says why instead of just that it
-// happened.
-func diagnose(msg *anthropic.Message) string {
-	types := make([]string, len(msg.Content))
-	for i, block := range msg.Content {
-		types[i] = block.Type
-	}
-	return fmt.Sprintf("stop_reason=%q input_tokens=%d output_tokens=%d block_types=%v",
-		msg.StopReason, msg.Usage.InputTokens, msg.Usage.OutputTokens, types)
-}
-
-func extractText(msg *anthropic.Message) string {
-	var b strings.Builder
-	for _, block := range msg.Content {
-		if block.Type == "text" {
-			b.WriteString(block.Text)
-		}
-	}
-	return strings.TrimSpace(b.String())
 }

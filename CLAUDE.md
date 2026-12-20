@@ -5,12 +5,12 @@ Context for working on this repo.
 ## What this is
 
 A single weekly pipeline, not a multi-agent system: fetch security news and
-CVEs for the past 7 days, draft a digest with Claude, revise it against a
-style checklist, and open a pull request against the separate
-[MALTOisHERE/blog](https://github.com/MALTOisHERE/blog) repo (Hugo site at
-blog.malto.icu). Runs on a GitHub Actions weekly cron, no orchestrator, no
-agent framework. A pentest-agents project is a separate, later, separate
-repo; nothing of that scope belongs here.
+CVEs for the past 7 days, draft a digest with DeepSeek, revise it against a
+style checklist, generate a cover image, and open a pull request against the
+separate [MALTOisHERE/blog](https://github.com/MALTOisHERE/blog) repo (Hugo
+site at blog.malto.icu). Runs on a GitHub Actions weekly cron, no
+orchestrator, no agent framework. A pentest-agents project is a separate,
+later, separate repo; nothing of that scope belongs here.
 
 ## Layout
 
@@ -20,11 +20,13 @@ huginn/
 ├── feeds.yaml                   # sources, CVE thresholds, fetch window
 ├── data/seen.json                # ledger of already-published story IDs
 ├── internal/
-│   ├── fetch/                   # RSS + NVD CVE fetching, full-text extraction
+│   ├── fetch/                   # RSS + NVD CVE fetching, full-text extraction, cleanup
 │   ├── dedupe/                  # near-dup collapsing, per-kind ranking/capping
 │   ├── ledger/                  # tracks what's already been published
-│   ├── digest/                  # draft + critique/revise LLM calls
-│   └── publish/                 # Hugo frontmatter + body formatting
+│   ├── llm/                     # Provider interface; llm/deepseek is the implementation
+│   ├── digest/                  # draft + critique/revise against the llm.Provider
+│   ├── imagegen/                # AI cover image (fal.ai), best-effort
+│   └── publish/                 # Content/Renderer model; BlogRenderer -> Hugo page bundle
 └── .github/workflows/
     └── weekly-digest.yml        # the only trigger; also opens the PR via gh
 ```
@@ -43,18 +45,30 @@ workflow, not in the Go binary.
 
 ## Why Go, why no framework
 
-Go: mainly ecosystem fit for this exact job (`gofeed`, `go-readability`,
-Anthropic's official `anthropic-sdk-go`) and a single static binary that
-needs no venv in CI. Performance was never the reason.
+Go: mainly ecosystem fit for this exact job (`gofeed`, `go-readability`) and
+a single static binary that needs no venv in CI. Performance was never the
+reason. There's no LLM/image-gen SDK dependency at all: DeepSeek has no
+official Go SDK and fal.ai's image API is a handful of JSON fields, so
+`internal/llm/deepseek` and `internal/imagegen` are plain `net/http`, not a
+vendored client.
 
-No agent framework (LangChain/CrewAI/Agent SDK loops/etc.): the pipeline is a
-fixed sequence known at write-time (fetch → dedupe/rank → one LLM draft call
-→ one LLM revise call → format → PR). Nothing in it decides what to do next
-at runtime or calls tools dynamically, so a framework would add dependency
-weight with nothing to orchestrate. The one piece of conditional logic (if
-the week looks thin on CVEs, retry NVD with a lower severity floor before
-giving up) is plain code, not an agentic loop. Revisit this if a step
-actually needs the model to decide what to fetch next.
+No agent framework (LangChain/CrewAI/Agent SDK loops/Eino/Genkit/etc.): the
+pipeline is a fixed sequence known at write-time (fetch → dedupe/rank → one
+LLM draft call → one LLM revise call → cover image → format → PR). Nothing
+in it decides what to do next at runtime or calls tools dynamically, so a
+framework would add dependency weight with nothing to orchestrate. The one
+piece of conditional logic (if the week looks thin on CVEs, retry NVD with a
+lower severity floor before giving up) is plain code, not an agentic loop.
+This was revisited deliberately (model/provider swap, image generation,
+eventual multi-platform publishing) and the answer was still no framework:
+those needs are met by two narrow interfaces instead -
+`llm.Provider` (`internal/llm`) so swapping models/providers is a new
+implementation, not a pipeline change, and `publish.Renderer`
+(`internal/publish`) so a future destination (LinkedIn, say) is a new
+`Renderer` implementation alongside `BlogRenderer`, not a rewrite. Revisit
+the no-framework decision again only if a step actually needs the model to
+decide what to fetch or do next at runtime; swapping what serves a fixed
+step isn't that.
 
 ## Quality bar for the digest
 
@@ -72,6 +86,16 @@ actually needs the model to decide what to fetch next.
   against the $5/month budget.
 - No em-dashes anywhere in generated content or in anything committed to
   this repo (commit messages included).
+- DeepSeek's thinking mode is left on deliberately (the request simply
+  omits the `thinking`/`reasoning_effort` fields, which defaults to
+  enabled). Don't add code to disable it; that traded quality for a cost
+  saving that isn't needed at this budget.
+- Article full text goes through `internal/fetch.cleanArticleText` before it
+  ever reaches the model: known boilerplate lines (newsletter/cookie/social
+  nags) are stripped and blank-line runs collapsed, so fewer wasted tokens
+  go in per item. It's a substring denylist, deliberately conservative
+  (no length-based heuristics that could eat real short sentences); extend
+  the list if a new boilerplate pattern shows up in a real fetch.
 
 ## Safety / scope
 
@@ -79,13 +103,16 @@ actually needs the model to decide what to fetch next.
   scanning, no intrusive anything, nothing here touches a target.
 - Never pushes directly to `MALTOisHERE/blog`'s `master`. Always a PR, always
   human-reviewed before merge.
-- Secrets (`ANTHROPIC_API_KEY`, `BLOG_REPO_PAT`) live only in this repo's
-  Actions secrets, never in code, `feeds.yaml`, or logs. `BLOG_REPO_PAT` must
-  stay scoped to just the blog repo (Contents + Pull requests, read/write).
-  Don't widen it.
-- Budget ceiling is $5/month total LLM spend. Current design runs ~$0.10 to
-  $0.30/month (one draft + one revise call, weekly). If a change would push
-  real spend meaningfully past that, flag it before merging, not after.
+- Secrets (`DEEPSEEK_API_KEY`, `FAL_KEY`, `BLOG_REPO_PAT`) live only in this
+  repo's Actions secrets, never in code, `feeds.yaml`, or logs. `FAL_KEY` is
+  optional: if unset, `generateCoverImage` in `main.go` skips the AI image
+  and falls back to the free code-drawn banner, it never fails the run.
+  `BLOG_REPO_PAT` must stay scoped to just the blog repo (Contents + Pull
+  requests, read/write). Don't widen it.
+- Budget ceiling is $5/month total LLM + image spend. Current design is
+  well under that: deepseek-v4-pro at peak pricing plus a weekly fal.ai
+  cover image comes to a fraction of a dollar a month. If a change would
+  push real spend meaningfully past $5, flag it before merging, not after.
 
 ## Commands
 
@@ -120,14 +147,20 @@ for p in pathlib.Path('.').rglob('*'):
 
 ## Status
 
-- [x] Fetch: RSS (4 feeds) + NVD CVEs, full-text extraction, thin-week widen
+- [x] Fetch: RSS (4 feeds) + NVD CVEs, full-text extraction + cleanup, thin-week widen
 - [x] Dedupe + per-kind ranking/capping
 - [x] Ledger: cross-week dedup so no story appears in two posts
-- [x] Digest: draft + critique/revise against style checklist
-- [x] Publish: Hugo frontmatter formatting
+- [x] Digest: draft + critique/revise against style checklist, via llm.Provider
+- [x] Provider swap: Anthropic Claude -> DeepSeek (deepseek-v4-pro, thinking on)
+- [x] AI cover image (fal.ai FLUX schnell), falls back to the code-drawn banner
+- [x] Publish: Content/Renderer model, BlogRenderer -> Hugo frontmatter formatting
 - [x] Weekly Actions workflow, PR-only publish, skip-if-thin, run summary
-- [x] Unit tests for dedupe, selection, ledger
-- [ ] First real run against the live blog repo (needs secrets configured)
+- [x] Unit tests for dedupe, selection, ledger, digest, deepseek, imagegen, publish
+- [ ] First real run with real DEEPSEEK_API_KEY/FAL_KEY secrets configured
+      (code is tested against mocks only; no real DeepSeek or fal.ai call has
+      been made yet)
+- [ ] LinkedIn as a second `publish.Renderer` (interface is ready; no
+      implementation yet, not even a stub)
 - [ ] Reddit r/netsec as a source (dropped from v1: RSS endpoint redirects
       to a login wall for unauthenticated/scripted requests; would need
       proper API auth)

@@ -14,7 +14,7 @@ import (
 func TestBuildPostDoesNotDuplicateTitleAsHeading(t *testing.T) {
 	weekStart := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	weekEnd := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
-	post := BuildPost(weekStart, weekEnd, weekEnd, "A Specific Natural Headline", "A specific description.", "Some digest body text.")
+	post := BuildPost(weekStart, weekEnd, weekEnd, "A Specific Natural Headline", "A specific description.", "Some digest body text.", nil)
 
 	bodyAfterFrontmatter := post.Content[strings.LastIndex(post.Content, "---\n\n")+len("---\n\n"):]
 	if strings.HasPrefix(strings.TrimSpace(bodyAfterFrontmatter), "#") {
@@ -30,7 +30,7 @@ func TestBuildPostDoesNotDuplicateTitleAsHeading(t *testing.T) {
 func TestBuildPostFallsBackToDefaultsWhenEmpty(t *testing.T) {
 	weekStart := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	weekEnd := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
-	post := BuildPost(weekStart, weekEnd, weekEnd, "", "", "Some digest body text.")
+	post := BuildPost(weekStart, weekEnd, weekEnd, "", "", "Some digest body text.", nil)
 
 	if !strings.Contains(post.Content, `title: "Security Digest: Week of Dec 13-20, 2026"`) {
 		t.Fatalf("expected deterministic fallback title in frontmatter, got: %q", post.Content)
@@ -44,7 +44,7 @@ func TestBuildPostLinksCVEIDs(t *testing.T) {
 	weekStart := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	weekEnd := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
 	post := BuildPost(weekStart, weekEnd, weekEnd, "Title", "Description",
-		"NemesIIS (CVE-2026-142748, CVSS 9.8) was patched this week.")
+		"NemesIIS (CVE-2026-142748, CVSS 9.8) was patched this week.", nil)
 
 	want := "[CVE-2026-142748](https://nvd.nist.gov/vuln/detail/CVE-2026-142748)"
 	if !strings.Contains(post.Content, want) {
@@ -63,7 +63,7 @@ func TestLinkCVEIDsSkipsAlreadyLinkedCVE(t *testing.T) {
 func TestBuildPostGeneratesCoverImage(t *testing.T) {
 	weekStart := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	weekEnd := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
-	post := BuildPost(weekStart, weekEnd, weekEnd, "A Specific Natural Headline", "Description", "Body.")
+	post := BuildPost(weekStart, weekEnd, weekEnd, "A Specific Natural Headline", "Description", "Body.", nil)
 
 	if !strings.Contains(post.Content, "image: cover.png") {
 		t.Fatalf("expected frontmatter to reference cover.png, got: %q", post.Content)
@@ -76,5 +76,43 @@ func TestBuildPostGeneratesCoverImage(t *testing.T) {
 	}
 	if !bytes.HasPrefix(post.Image, []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatal("expected Image to be PNG-encoded")
+	}
+}
+
+// Regression guard: when an AI-generated cover is available, it must win
+// over the code-drawn fallback banner, not get silently overwritten.
+func TestBuildPostPrefersAIImageOverCodeDrawnBanner(t *testing.T) {
+	weekStart := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	weekEnd := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	aiImage := []byte("fake-ai-generated-png-bytes")
+	post := BuildPost(weekStart, weekEnd, weekEnd, "Title", "Description", "Body.", aiImage)
+
+	if string(post.Image) != string(aiImage) {
+		t.Fatalf("expected the AI image to be used as-is, got: %q", post.Image)
+	}
+}
+
+func TestBuildPostFallsBackToCodeDrawnBannerWhenNoAIImage(t *testing.T) {
+	weekStart := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	weekEnd := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	post := BuildPost(weekStart, weekEnd, weekEnd, "Title", "Description", "Body.", nil)
+
+	if !bytes.HasPrefix(post.Image, []byte("\x89PNG\r\n\x1a\n")) {
+		t.Fatal("expected the code-drawn fallback banner when no AI image was supplied")
+	}
+}
+
+func TestBlogRendererMatchesBuildPost(t *testing.T) {
+	weekStart := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	weekEnd := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	content := Content{Title: "Title", Description: "Description", Body: "Body."}
+
+	rendered, err := (BlogRenderer{}).Render(content, weekStart, weekEnd, weekEnd)
+	if err != nil {
+		t.Fatalf("Render() error = %v", err)
+	}
+	direct := BuildPost(weekStart, weekEnd, weekEnd, content.Title, content.Description, content.Body, content.Image)
+	if rendered.RelPath != direct.RelPath || rendered.Slug != direct.Slug {
+		t.Fatalf("expected Render() to match BuildPost(), got %+v vs %+v", rendered, direct)
 	}
 }

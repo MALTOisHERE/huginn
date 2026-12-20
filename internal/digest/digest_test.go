@@ -1,6 +1,28 @@
 package digest
 
-import "testing"
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/MALTOisHERE/huginn/internal/fetch"
+	"github.com/MALTOisHERE/huginn/internal/llm"
+)
+
+// fakeProvider is a scripted llm.Provider: the first Complete call returns
+// draftResp, the second returns reviseResp. Generate makes exactly two
+// calls (draft, then revise), so this is simpler than matching on the
+// prompt text.
+type fakeProvider struct {
+	calls     int
+	responses []llm.Response
+}
+
+func (f *fakeProvider) Complete(ctx context.Context, system, user string) (llm.Response, error) {
+	resp := f.responses[f.calls]
+	f.calls++
+	return resp, nil
+}
 
 func TestSplitHeaderLines(t *testing.T) {
 	text := "TITLE: NemesIIS Worm Exploits Critical IIS Flaw\n" +
@@ -54,5 +76,27 @@ func TestSplitHeaderLinesTitleOnlyNoDescription(t *testing.T) {
 	}
 	if body != "## Section\n\nBody." {
 		t.Fatalf("unexpected body: %q", body)
+	}
+}
+
+func TestGenerateSumsUsageAcrossDraftAndRevise(t *testing.T) {
+	provider := &fakeProvider{responses: []llm.Response{
+		{Text: "TITLE: Draft\nDESCRIPTION: Draft desc\n\nDraft body.", InputTokens: 1000, OutputTokens: 200},
+		{Text: "TITLE: Final\nDESCRIPTION: Final desc\n\nFinal body.", InputTokens: 1200, OutputTokens: 150},
+	}}
+
+	items := []fetch.Item{{Source: "test", Title: "An item", URL: "https://example.com", Published: time.Now(), FullText: "content"}}
+	result, err := Generate(context.Background(), provider, items, time.Now().AddDate(0, 0, -7), time.Now())
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	if provider.calls != 2 {
+		t.Fatalf("expected exactly 2 provider calls (draft, revise), got %d", provider.calls)
+	}
+	if result.Title != "Final" || result.Description != "Final desc" || result.Body != "Final body." {
+		t.Fatalf("expected the revise pass's output, got %+v", result)
+	}
+	if result.InputTokens != 2200 || result.OutputTokens != 350 {
+		t.Fatalf("expected usage summed across both calls, got input=%d output=%d", result.InputTokens, result.OutputTokens)
 	}
 }

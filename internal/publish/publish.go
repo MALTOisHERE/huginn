@@ -59,6 +59,37 @@ func linkCVEIDs(body string) string {
 
 var Tags = []string{"cybersecurity", "weekly-digest", "news"}
 
+// Content is the provider-agnostic material a digest run produced: enough
+// for any destination (the blog today, LinkedIn or anything else later) to
+// render its own output from, without needing to know how it was generated
+// or what an LLM provider even is.
+type Content struct {
+	Title       string
+	Description string
+	Body        string
+	// Image is a pre-generated cover image (PNG), or nil if none was made.
+	// A Renderer that wants a cover falls back to its own default (the blog
+	// renderer falls back to the free code-drawn banner) rather than
+	// treating a missing image as an error.
+	Image []byte
+}
+
+// Renderer turns Content into one destination's output. BlogRenderer is the
+// only implementation today; a new destination (LinkedIn, say) means a new
+// Renderer, not a change to this one or to the pipeline that calls it.
+type Renderer interface {
+	Render(content Content, weekStart, weekEnd, publishTime time.Time) (Post, error)
+}
+
+// BlogRenderer renders Content as a Hugo page bundle matching
+// blog.malto.icu's existing post convention.
+type BlogRenderer struct{}
+
+// Render implements Renderer.
+func (BlogRenderer) Render(content Content, weekStart, weekEnd, publishTime time.Time) (Post, error) {
+	return BuildPost(weekStart, weekEnd, publishTime, content.Title, content.Description, content.Body, content.Image), nil
+}
+
 // Post is a ready-to-write Hugo page bundle.
 type Post struct {
 	Slug    string
@@ -66,7 +97,7 @@ type Post struct {
 	Content string // full file content, frontmatter plus body
 
 	ImageRelPath string // e.g. content/post/security-digest-2025-12-15/cover.png
-	Image        []byte // PNG bytes, a code-drawn banner, not an AI image
+	Image        []byte // PNG bytes: an AI-generated cover if one was made, else a code-drawn banner
 }
 
 func formatWeekRange(weekStart, weekEnd time.Time) string {
@@ -89,8 +120,9 @@ func quoteList(items []string) string {
 // the natural, content-driven values the digest step generated; either
 // falls back to a deterministic default if empty (the model didn't follow
 // the expected format), so the post still has something sensible instead of
-// failing the run over it.
-func BuildPost(weekStart, weekEnd, publishTime time.Time, title, description, body string) Post {
+// failing the run over it. aiImage, if non-empty, is used as the cover
+// instead of the code-drawn banner.
+func BuildPost(weekStart, weekEnd, publishTime time.Time, title, description, body string, aiImage []byte) Post {
 	slug := fmt.Sprintf("security-digest-%s", weekStart.Format("2006-01-02"))
 	if title == "" {
 		title = fmt.Sprintf("Security Digest: Week of %s", formatWeekRange(weekStart, weekEnd))
@@ -98,7 +130,7 @@ func BuildPost(weekStart, weekEnd, publishTime time.Time, title, description, bo
 	if description == "" {
 		description = DefaultDescription
 	}
-	return buildPage(slug, title, description, publishTime, false, linkCVEIDs(body))
+	return buildPage(slug, title, description, publishTime, false, linkCVEIDs(body), aiImage)
 }
 
 // BuildDryRunPost builds a throwaway page bundle for testing the git/PR
@@ -110,10 +142,10 @@ func BuildDryRunPost(now time.Time) Post {
 	body := "This is a placeholder post from a huginn dry run: it tests the git " +
 		"commit, push and pull request steps without calling the LLM or spending " +
 		"anything. Close this PR instead of merging it."
-	return buildPage(slug, title, DefaultDescription, now, true, body)
+	return buildPage(slug, title, DefaultDescription, now, true, body, nil)
 }
 
-func buildPage(slug, title, description string, publishTime time.Time, draft bool, body string) Post {
+func buildPage(slug, title, description string, publishTime time.Time, draft bool, body string, aiImage []byte) Post {
 	var fm strings.Builder
 	fm.WriteString("---\n\n")
 	fmt.Fprintf(&fm, "title: %q\n", title)
@@ -138,9 +170,13 @@ func buildPage(slug, title, description string, publishTime time.Time, draft boo
 		Content:      fm.String(),
 		ImageRelPath: bundleDir + "/" + coverImageName,
 	}
-	// A banner that fails to render is not worth failing the whole run over:
-	// the post still publishes, just without a cover image.
-	if img, err := cover.Generate(title); err == nil {
+	// Prefer the AI-generated cover when one was made; otherwise fall back
+	// to the free, deterministic banner. A banner that fails to render is
+	// not worth failing the whole run over: the post still publishes, just
+	// without a cover image.
+	if len(aiImage) > 0 {
+		post.Image = aiImage
+	} else if img, err := cover.Generate(title); err == nil {
 		post.Image = img
 	}
 	return post
