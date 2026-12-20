@@ -6,11 +6,14 @@ Context for working on this repo.
 
 A single weekly pipeline, not a multi-agent system: fetch security news and
 CVEs for the past 7 days, draft a digest with DeepSeek, revise it against a
-style checklist, generate a cover image, and open a pull request against the
-separate [MALTOisHERE/blog](https://github.com/MALTOisHERE/blog) repo (Hugo
-site at blog.malto.icu). Runs on a GitHub Actions weekly cron, no
-orchestrator, no agent framework. A pentest-agents project is a separate,
-later, separate repo; nothing of that scope belongs here.
+style checklist, generate a cover image, optionally propose a bounded set of
+blog admin actions, and open a pull request against the separate
+[MALTOisHERE/blog](https://github.com/MALTOisHERE/blog) repo (Hugo site at
+blog.malto.icu). Runs on a GitHub Actions weekly cron, no orchestrator, no
+agent framework in the LangChain/CrewAI sense (see "Why Go, why no
+framework" for what that means now that one step does let the model decide
+something at runtime). A pentest-agents project is a separate, later,
+separate repo; nothing of that scope belongs here.
 
 ## Layout
 
@@ -26,6 +29,7 @@ huginn/
 │   ├── llm/                     # Provider interface; llm/deepseek is the implementation
 │   ├── digest/                  # draft + critique/revise against the llm.Provider
 │   ├── imagegen/                # AI cover image (fal.ai), best-effort
+│   ├── blogadmin/                # safelisted taxonomy/metadata/config actions, off by default
 │   └── publish/                 # Content/Renderer model; BlogRenderer -> Hugo page bundle
 └── .github/workflows/
     └── weekly-digest.yml        # the only trigger; also opens the PR via gh
@@ -54,21 +58,29 @@ vendored client.
 
 No agent framework (LangChain/CrewAI/Agent SDK loops/Eino/Genkit/etc.): the
 pipeline is a fixed sequence known at write-time (fetch → dedupe/rank → one
-LLM draft call → one LLM revise call → cover image → format → PR). Nothing
-in it decides what to do next at runtime or calls tools dynamically, so a
-framework would add dependency weight with nothing to orchestrate. The one
-piece of conditional logic (if the week looks thin on CVEs, retry NVD with a
-lower severity floor before giving up) is plain code, not an agentic loop.
-This was revisited deliberately (model/provider swap, image generation,
-eventual multi-platform publishing) and the answer was still no framework:
-those needs are met by two narrow interfaces instead -
-`llm.Provider` (`internal/llm`) so swapping models/providers is a new
-implementation, not a pipeline change, and `publish.Renderer`
-(`internal/publish`) so a future destination (LinkedIn, say) is a new
-`Renderer` implementation alongside `BlogRenderer`, not a rewrite. Revisit
-the no-framework decision again only if a step actually needs the model to
-decide what to fetch or do next at runtime; swapping what serves a fixed
-step isn't that.
+LLM draft call → one LLM revise call → cover image → optional admin pass →
+format → PR). A framework would add dependency weight with nothing real to
+orchestrate: the sequence of steps never branches at runtime. This was
+revisited deliberately more than once (model/provider swap, image
+generation, eventual multi-platform publishing, and the admin actions
+below) and the answer stayed no framework: those needs are met by narrow
+interfaces instead - `llm.Provider` (`internal/llm`) so swapping
+models/providers is a new implementation, not a pipeline change, and
+`publish.Renderer` (`internal/publish`) so a future destination (LinkedIn,
+say) is a new `Renderer` implementation alongside `BlogRenderer`, not a
+rewrite.
+
+`internal/blogadmin` is the one place the model actually does decide
+something at runtime (whether to propose a taxonomy/metadata/config
+change), so it's worth being explicit about why that still isn't "add an
+agent framework": it's one single-shot call (propose, don't loop), against
+a fixed, safelisted action set (`Action.Type` has exactly four cases, see
+`blogadmin.Execute`), with every action re-validated in Go before it
+touches a file. There's no dynamic tool discovery and no multi-turn
+back-and-forth with the model to orchestrate, so the narrow-interface
+pattern still fits; a framework would still be solving a problem this
+doesn't have. Revisit that if this ever needs the model to decide across
+multiple turns, or to pick from a tool set that isn't fixed at write-time.
 
 ## Quality bar for the digest
 
@@ -114,6 +126,42 @@ step isn't that.
   cover image comes to a fraction of a dollar a month. If a change would
   push real spend meaningfully past $5, flag it before merging, not after.
 
+## Admin actions (internal/blogadmin)
+
+Off by default: gated behind `ADMIN_ACTIONS_ENABLED` (a repo Variable, not
+a secret), read in `main.go`. Unset or anything other than `"true"` means
+the step doesn't run at all, zero behavior change, zero added cost.
+
+When it is on, `main.go` asks the model (one extra `llm.Provider.Complete`
+call, same provider as the digest) whether any admin action is warranted
+this week, alongside the digest post. "Full control of the blog repo" is
+handled as a safelist, not open file access, on purpose: the pipeline
+reads untrusted public content (RSS feeds, NVD CVE descriptions) every
+run, and that content is now feeding a model that can write files, not
+just generate text for a human to read. A prompt-injected article trying
+to talk the model into an action can, at worst, get a `blogadmin.Action`
+proposed; `blogadmin.Validate` still has to accept it, and there is no
+`Action.Type` for anything outside the four cases in `blogadmin.Execute`
+(`set_post_categories`, `rename_category`, `update_post_metadata`,
+`update_site_param`). There is no action type for editing workflows, repo
+settings, collaborators, or arbitrary files, and there won't be one added
+casually: widening this safelist is a security-relevant change, not a
+routine feature add.
+
+Same PR gate as everything else: actions land as file edits in the same
+blog checkout as the digest post, so they ride in the same PR instead of
+pushing anywhere directly. The PR body includes a plain log of what ran
+(or what got rejected by `Validate` and why), via `admin-actions.txt`,
+specifically so a human reviewing the PR sees the admin actions, not just
+the post, before merging. Don't make this quieter; the review is the
+actual safety net here, same as the digest post.
+
+`update_site_param`'s key safelist
+(`sidebar.subtitle`, `sidebar.emoji`, `footer.customText` as of this
+writing) is checked against the blog's real `params.toml` structure, not
+guessed; if the blog's config changes shape, update the safelist to match,
+don't assume the old keys still apply.
+
 ## Commands
 
 ```bash
@@ -155,10 +203,17 @@ for p in pathlib.Path('.').rglob('*'):
 - [x] AI cover image (fal.ai FLUX schnell), falls back to the code-drawn banner
 - [x] Publish: Content/Renderer model, BlogRenderer -> Hugo frontmatter formatting
 - [x] Weekly Actions workflow, PR-only publish, skip-if-thin, run summary
-- [x] Unit tests for dedupe, selection, ledger, digest, deepseek, imagegen, publish
+- [x] Admin actions (blogadmin): taxonomy/metadata/config safelist, off by
+      default via ADMIN_ACTIONS_ENABLED, still PR-gated
+- [x] Unit tests for dedupe, selection, ledger, digest, deepseek, imagegen,
+      publish, blogadmin
 - [ ] First real run with real DEEPSEEK_API_KEY/FAL_KEY secrets configured
-      (code is tested against mocks only; no real DeepSeek or fal.ai call has
-      been made yet)
+      (code is tested against mocks only; real DeepSeek/fal.ai calls so far
+      both failed on insufficient balance, not a code problem, pending a
+      top-up)
+- [ ] First real run with ADMIN_ACTIONS_ENABLED=true (also untested against
+      a live model; the safelist/Validate logic has unit tests but no run
+      has actually exercised the model proposing a real action yet)
 - [ ] LinkedIn as a second `publish.Renderer` (interface is ready; no
       implementation yet, not even a stub)
 - [ ] Reddit r/netsec as a source (dropped from v1: RSS endpoint redirects

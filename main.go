@@ -12,13 +12,16 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/MALTOisHERE/huginn/internal/blogadmin"
 	"github.com/MALTOisHERE/huginn/internal/dedupe"
 	"github.com/MALTOisHERE/huginn/internal/digest"
 	"github.com/MALTOisHERE/huginn/internal/fetch"
 	"github.com/MALTOisHERE/huginn/internal/imagegen"
 	"github.com/MALTOisHERE/huginn/internal/ledger"
+	"github.com/MALTOisHERE/huginn/internal/llm"
 	"github.com/MALTOisHERE/huginn/internal/llm/deepseek"
 	"github.com/MALTOisHERE/huginn/internal/publish"
 )
@@ -34,16 +37,17 @@ func main() {
 	blogPath := flag.String("blog-path", "./blog", "path to the checked-out blog repo")
 	ledgerPath := flag.String("ledger", "data/seen.json", "path to the published-stories ledger")
 	summaryPath := flag.String("summary", os.Getenv("GITHUB_STEP_SUMMARY"), "path to write a run summary to (Markdown); empty disables it")
+	adminLogPath := flag.String("admin-actions-log", "admin-actions.txt", "path to write a log of any admin actions taken; only written if at least one action ran")
 	dryRun := flag.Bool("dry-run", false, "skip fetching and the LLM calls entirely; write a fixed placeholder post so the git/PR plumbing can be tested for free")
 	flag.Parse()
 
-	if err := run(*feedsPath, *blogPath, *ledgerPath, *summaryPath, *dryRun); err != nil {
+	if err := run(*feedsPath, *blogPath, *ledgerPath, *summaryPath, *adminLogPath, *dryRun); err != nil {
 		slog.Error("run failed", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(feedsPath, blogPath, ledgerPath, summaryPath string, dryRun bool) error {
+func run(feedsPath, blogPath, ledgerPath, summaryPath, adminLogPath string, dryRun bool) error {
 	sum := &summary{}
 	defer sum.flush(summaryPath)
 
@@ -133,6 +137,10 @@ func run(feedsPath, blogPath, ledgerPath, summaryPath string, dryRun bool) error
 	sum.postPath = post.RelPath
 	slog.Info("wrote post", "path", filepath.Join(blogPath, post.RelPath), "slug", post.Slug)
 
+	if os.Getenv("ADMIN_ACTIONS_ENABLED") == "true" {
+		runAdminActions(ctx, provider, blogPath, adminLogPath, result, sum)
+	}
+
 	updatedLedger := ledger.Record(seenEntries, selected, now, ledgerMaxAge)
 	if err := ledger.Save(ledgerPath, updatedLedger); err != nil {
 		return err
@@ -188,6 +196,78 @@ func generateCoverImage(ctx context.Context, title string) []byte {
 	return img
 }
 
+// adminActionsTimeout bounds the propose-and-execute admin pass.
+const adminActionsTimeout = 60 * time.Second
+
+// maxWeekSummaryRunes caps how much of the week's digest goes into the
+// admin-propose prompt: enough for the model to judge whether anything
+// structural is warranted, not the whole body verbatim every week.
+const maxWeekSummaryRunes = 4000
+
+// runAdminActions is a fail-soft housekeeping pass: it proposes, validates,
+// and executes blog admin actions (see internal/blogadmin), logging
+// whatever it did (or rejected) to adminLogPath so the PR body can show a
+// human reviewer exactly what happened before they merge. Any failure here
+// is logged and otherwise ignored: the digest post itself already
+// succeeded by the time this runs, and admin housekeeping is never worth
+// failing the run over.
+func runAdminActions(ctx context.Context, provider llm.Provider, blogPath, adminLogPath string, result digest.Result, sum *summary) {
+	adminCtx, cancel := context.WithTimeout(ctx, adminActionsTimeout)
+	defer cancel()
+
+	state, err := blogadmin.ScanBlog(blogPath)
+	if err != nil {
+		slog.Warn("admin actions: scanning blog state failed, skipping", "err", err)
+		return
+	}
+
+	weekSummary := truncateRunes(
+		fmt.Sprintf("TITLE: %s\nDESCRIPTION: %s\n\n%s", result.Title, result.Description, result.Body),
+		maxWeekSummaryRunes,
+	)
+	actions, resp, err := blogadmin.ProposeActions(adminCtx, provider, state, weekSummary)
+	if err != nil {
+		slog.Warn("admin actions: propose call failed, skipping", "err", err)
+		return
+	}
+	sum.inputTokens += resp.InputTokens
+	sum.outputTokens += resp.OutputTokens
+
+	var logLines []string
+	for _, action := range actions {
+		if err := blogadmin.Validate(action, state); err != nil {
+			slog.Warn("admin actions: rejected a proposed action", "type", action.Type, "err", err)
+			logLines = append(logLines, fmt.Sprintf("- REJECTED %s: %v", action.Type, err))
+			continue
+		}
+		msg, err := blogadmin.Execute(blogPath, action)
+		if err != nil {
+			slog.Warn("admin actions: execute failed", "type", action.Type, "err", err)
+			logLines = append(logLines, fmt.Sprintf("- FAILED %s: %v", action.Type, err))
+			continue
+		}
+		slog.Info("admin action applied", "type", action.Type, "result", msg)
+		logLines = append(logLines, "- "+msg)
+	}
+
+	sum.adminActions = logLines
+	if len(logLines) == 0 || adminLogPath == "" {
+		return
+	}
+	content := "Admin actions this run:\n" + strings.Join(logLines, "\n") + "\n"
+	if err := os.WriteFile(adminLogPath, []byte(content), 0o644); err != nil {
+		slog.Warn("could not write admin actions log", "err", err)
+	}
+}
+
+func truncateRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "..."
+}
+
 func coverImageSource(usedAIImage bool) string {
 	if usedAIImage {
 		return "AI-generated"
@@ -229,6 +309,7 @@ type summary struct {
 	postPath                  string
 	inputTokens, outputTokens int64
 	usedAIImage               bool
+	adminActions              []string
 }
 
 func (s *summary) flush(path string) {
@@ -257,6 +338,12 @@ func (s *summary) flush(path string) {
 		}
 		fmt.Fprintf(f, "- LLM usage this run: %d input tokens, %d output tokens, cover image: %s, about $%.4f (budget ceiling: $5/month)\n",
 			s.inputTokens, s.outputTokens, coverImageSource(s.usedAIImage), cost)
+		if len(s.adminActions) > 0 {
+			fmt.Fprintf(f, "- Admin actions taken this run:\n")
+			for _, line := range s.adminActions {
+				fmt.Fprintf(f, "  %s\n", line)
+			}
+		}
 	} else {
 		fmt.Fprintf(f, "- Nothing new and substantive this week, no post written, no PR opened\n")
 	}
