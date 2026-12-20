@@ -114,12 +114,12 @@ func run(feedsPath, blogPath, ledgerPath, summaryPath string, dryRun bool) error
 
 	client := anthropic.NewClient()
 	ctx := context.Background()
-	body, err := digest.Generate(ctx, client, selected, weekStart, now)
+	title, body, err := digest.Generate(ctx, client, selected, weekStart, now)
 	if err != nil {
 		return err
 	}
 
-	post := publish.BuildPost(weekStart, now, now, body)
+	post := publish.BuildPost(weekStart, now, now, title, body)
 	outPath := filepath.Join(blogPath, post.RelPath)
 	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
 		return err

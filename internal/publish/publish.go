@@ -41,10 +41,15 @@ func quoteList(items []string) string {
 }
 
 // BuildPost assembles the frontmatter and body for a weekly digest covering
-// [weekStart, weekEnd], publishing at publishTime.
-func BuildPost(weekStart, weekEnd, publishTime time.Time, body string) Post {
+// [weekStart, weekEnd], publishing at publishTime. title is the natural,
+// content-driven headline the digest step generated; if it's empty (the
+// model didn't follow the expected format), a deterministic fallback title
+// is used so the post still has something sensible instead of failing.
+func BuildPost(weekStart, weekEnd, publishTime time.Time, title, body string) Post {
 	slug := fmt.Sprintf("security-digest-%s", weekStart.Format("2006-01-02"))
-	title := fmt.Sprintf("Security Digest: Week of %s", formatWeekRange(weekStart, weekEnd))
+	if title == "" {
+		title = fmt.Sprintf("Security Digest: Week of %s", formatWeekRange(weekStart, weekEnd))
+	}
 	return buildPage(slug, title, publishTime, false, body)
 }
 
