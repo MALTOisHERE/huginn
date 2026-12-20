@@ -178,5 +178,185 @@
   {
     "id": "https://thehackernews.com/2026/12/hackers-breach-julia-programming.html",
     "seen_at": "2026-12-20T00:22:39.583305007Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/19-malicious-firefox-extensions-target.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/google-agrees-to-record-1-billion-ftc.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://www.bleepingcomputer.com/news/security/barracuda-patches-security-gateway-zero-day-exploited-in-attacks",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-114936",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://www.darkreading.com/cyber-risk/agentic-attack-german-engine-diagnostics-supply-chain",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/five-fake-meta-muse-apps-on-apples-app.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/critical-nodejs-26-jsonparse-flaw-could.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-156191",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-151302",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-18088",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/new-pendlock-rust-backdoor-runs-only-on.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/google-finds-new-way-to-trigger.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/ai-agents-at-fortune-500-firms-download.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-33562",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/hackers-abuse-jsdelivr-and-lowes-cdns.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-127520",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/flawed-signatures-let-researchers.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/apache-traffic-server-patches-39.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://www.bleepingcomputer.com/news/security/fake-fixes-in-openai-codex-claude-code-github-issues-push-malware",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-32793",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-155356",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-116716",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/new-linux-dirty-wrap-exploit-lets.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/candiru-linked-wechat-exploit-enabled.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/hackers-exploit-two-more-acronis-backup.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-108370",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-155966",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-41638",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-102575",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-127458",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/germany-sends-security-alerts-to.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/four-critical-vmware-flaws-could-enable.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/suspected-hack-for-hire-group-targets.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://www.bleepingcomputer.com/news/security/chatbots-are-your-frontline-and-your-biggest-risk",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/drupal-warns-of-actively-exploited.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-124115",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/cisco-discloses-actively-exploited-cvss.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/hackers-exploit-critical-barracuda-flaw.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-155983",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-156044",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-32855",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-155490",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "CVE-2026-152213",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://thehackernews.com/2026/12/hackers-breach-us-justice-department.html",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
+  },
+  {
+    "id": "https://www.darkreading.com/cyberattacks-data-breaches/hackers-hit-2-polish-energy-companies-disruption",
+    "seen_at": "2026-12-20T21:25:06.399215349Z"
   }
 ]
