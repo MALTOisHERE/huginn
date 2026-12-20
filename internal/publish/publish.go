@@ -71,7 +71,9 @@ func buildPage(slug, title string, publishTime time.Time, draft bool, body strin
 	fmt.Fprintf(&fm, "tags: %s\n", quoteList(Tags))
 	fmt.Fprintf(&fm, "description: %q\n", Description)
 	fm.WriteString("\n---\n\n")
-	fmt.Fprintf(&fm, "# %s\n\n", title)
+	// No "# title" heading here: the theme already renders the title from
+	// frontmatter. Adding one duplicated it, visibly, right at the top of
+	// every post.
 	fm.WriteString(strings.TrimSpace(body))
 	fm.WriteString("\n")
 
