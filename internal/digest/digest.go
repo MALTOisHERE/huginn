@@ -24,13 +24,14 @@ const (
 // This model defaults to adaptive thinking when the Thinking param is
 // omitted, and thinking tokens count against MaxTokens. On a real run that
 // burned the entire 4096-token budget on invisible reasoning and returned
-// zero text (stop_reason "max_tokens", block_types ["thinking"]). Drafting
-// and revising a digest is synthesis, not a task that needs deep reasoning,
-// so thinking is disabled outright rather than just raised, both for
-// predictability and because invisible reasoning tokens still cost money.
-var noThinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &disabledThinking}
+// zero text (stop_reason "max_tokens", block_types ["thinking"]). This model
+// does not support {"type": "disabled"} (the API rejects it with a 400:
+// "To turn thinking off on this model, send... between_tools instead...
+// The model does not think before responding"), so between_tools is this
+// model's actual "off" switch, not a tool-use-specific mode.
+var noThinking = anthropic.ThinkingConfigParamUnion{OfBetweenTools: &betweenToolsThinking}
 
-var disabledThinking = anthropic.NewThinkingConfigDisabledParam()
+var betweenToolsThinking = anthropic.NewThinkingConfigBetweenToolsParam()
 
 const systemPromptDraft = `You are writing the weekly security news digest for a personal
 cybersecurity blog, read by other security practitioners.
