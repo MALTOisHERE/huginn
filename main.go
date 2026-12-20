@@ -53,15 +53,11 @@ func run(feedsPath, blogPath, ledgerPath, summaryPath string, dryRun bool) error
 		slog.Info("dry run: skipping fetch and LLM calls, writing a placeholder post to test git/PR plumbing")
 		sum.weekStart, sum.weekEnd = now, now
 		post := publish.BuildDryRunPost(now)
-		outPath := filepath.Join(blogPath, post.RelPath)
-		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-			return err
-		}
-		if err := os.WriteFile(outPath, []byte(post.Content), 0o644); err != nil {
+		if err := writePost(blogPath, post); err != nil {
 			return err
 		}
 		sum.postPath = post.RelPath
-		slog.Info("wrote dry-run placeholder post", "path", outPath)
+		slog.Info("wrote dry-run placeholder post", "path", filepath.Join(blogPath, post.RelPath))
 		return nil // deliberately does not touch the ledger: this content never happened
 	}
 
@@ -121,15 +117,11 @@ func run(feedsPath, blogPath, ledgerPath, summaryPath string, dryRun bool) error
 	sum.inputTokens, sum.outputTokens = result.InputTokens, result.OutputTokens
 
 	post := publish.BuildPost(weekStart, now, now, result.Title, result.Description, result.Body)
-	outPath := filepath.Join(blogPath, post.RelPath)
-	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(outPath, []byte(post.Content), 0o644); err != nil {
+	if err := writePost(blogPath, post); err != nil {
 		return err
 	}
 	sum.postPath = post.RelPath
-	slog.Info("wrote post", "path", outPath, "slug", post.Slug)
+	slog.Info("wrote post", "path", filepath.Join(blogPath, post.RelPath), "slug", post.Slug)
 
 	updatedLedger := ledger.Record(seenEntries, selected, now, ledgerMaxAge)
 	if err := ledger.Save(ledgerPath, updatedLedger); err != nil {
@@ -137,6 +129,25 @@ func run(feedsPath, blogPath, ledgerPath, summaryPath string, dryRun bool) error
 	}
 	slog.Info("updated ledger", "path", ledgerPath, "entries", len(updatedLedger))
 
+	return nil
+}
+
+// writePost writes a post's Markdown and, if it generated one, its cover
+// image into the checked-out blog repo.
+func writePost(blogPath string, post publish.Post) error {
+	outPath := filepath.Join(blogPath, post.RelPath)
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		return err
+	}
+	if err := os.WriteFile(outPath, []byte(post.Content), 0o644); err != nil {
+		return err
+	}
+	if post.Image != nil {
+		imgPath := filepath.Join(blogPath, post.ImageRelPath)
+		if err := os.WriteFile(imgPath, post.Image, 0o644); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

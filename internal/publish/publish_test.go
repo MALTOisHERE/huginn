@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -56,5 +57,24 @@ func TestLinkCVEIDsSkipsAlreadyLinkedCVE(t *testing.T) {
 	got := linkCVEIDs(body)
 	if got != body {
 		t.Fatalf("expected an already-linked CVE left untouched, got: %q", got)
+	}
+}
+
+func TestBuildPostGeneratesCoverImage(t *testing.T) {
+	weekStart := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+	weekEnd := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	post := BuildPost(weekStart, weekEnd, weekEnd, "A Specific Natural Headline", "Description", "Body.")
+
+	if !strings.Contains(post.Content, "image: cover.png") {
+		t.Fatalf("expected frontmatter to reference cover.png, got: %q", post.Content)
+	}
+	if post.ImageRelPath != "content/post/security-digest-2026-12-13/cover.png" {
+		t.Fatalf("unexpected ImageRelPath: %q", post.ImageRelPath)
+	}
+	if len(post.Image) == 0 {
+		t.Fatal("expected non-empty generated cover image bytes")
+	}
+	if !bytes.HasPrefix(post.Image, []byte("\x89PNG\r\n\x1a\n")) {
+		t.Fatal("expected Image to be PNG-encoded")
 	}
 }

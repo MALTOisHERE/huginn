@@ -9,7 +9,11 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/MALTOisHERE/huginn/internal/cover"
 )
+
+const coverImageName = "cover.png"
 
 const (
 	Author   = "Mohamed AIT OUAARAB"
@@ -60,6 +64,9 @@ type Post struct {
 	Slug    string
 	RelPath string // e.g. content/post/security-digest-2025-12-15/index.md
 	Content string // full file content, frontmatter plus body
+
+	ImageRelPath string // e.g. content/post/security-digest-2025-12-15/cover.png
+	Image        []byte // PNG bytes, a code-drawn banner, not an AI image
 }
 
 func formatWeekRange(weekStart, weekEnd time.Time) string {
@@ -111,6 +118,7 @@ func buildPage(slug, title, description string, publishTime time.Time, draft boo
 	fm.WriteString("---\n\n")
 	fmt.Fprintf(&fm, "title: %q\n", title)
 	fmt.Fprintf(&fm, "date: %s\n", publishTime.Format(time.RFC3339))
+	fmt.Fprintf(&fm, "image: %s\n", coverImageName)
 	fmt.Fprintf(&fm, "draft: %t\n", draft)
 	fmt.Fprintf(&fm, "author: %q\n", Author)
 	fmt.Fprintf(&fm, "categories: %s\n", quoteList([]string{Category}))
@@ -123,9 +131,17 @@ func buildPage(slug, title, description string, publishTime time.Time, draft boo
 	fm.WriteString(strings.TrimSpace(body))
 	fm.WriteString("\n")
 
-	return Post{
-		Slug:    slug,
-		RelPath: fmt.Sprintf("content/post/%s/index.md", slug),
-		Content: fm.String(),
+	bundleDir := fmt.Sprintf("content/post/%s", slug)
+	post := Post{
+		Slug:         slug,
+		RelPath:      bundleDir + "/index.md",
+		Content:      fm.String(),
+		ImageRelPath: bundleDir + "/" + coverImageName,
 	}
+	// A banner that fails to render is not worth failing the whole run over:
+	// the post still publishes, just without a cover image.
+	if img, err := cover.Generate(title); err == nil {
+		post.Image = img
+	}
+	return post
 }
