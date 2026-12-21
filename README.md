@@ -50,3 +50,8 @@ changes needed to add or remove a feed.
 - `ANTHROPIC_API_KEY`
 - `BLOG_REPO_PAT`: a fine-grained GitHub PAT scoped only to
   `MALTOisHERE/blog`, with Contents and Pull requests set to Read and write.
+
+## License
+
+This project is licensed under the MIT License, see the [LICENSE](LICENSE)
+file for details.
