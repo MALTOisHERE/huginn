@@ -1,11 +1,13 @@
 // Package cover draws a deterministic post banner: no AI image model, no
 // extra API key, no extra cost, and nothing that can fail or refuse. A dark
-// background, an accent bar, and the post title in a blocky bitmap font,
-// matching the blog's security/terminal branding.
+// background matching the blog's theme (hugo-theme-stack dark mode), the
+// site's own logo bleeding faintly off the right edge, and the post title in
+// a real anti-aliased bold font.
 package cover
 
 import (
 	"bytes"
+	_ "embed"
 	"image"
 	"image/color"
 	"image/draw"
@@ -13,7 +15,9 @@ import (
 	"strings"
 
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/basicfont"
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 )
 
@@ -21,18 +25,30 @@ const (
 	width  = 1200
 	height = 630
 
-	accentBarHeight = 10
-	titleScale      = 5
-	eyebrowScale    = 2
-	maxLineChars    = 28
-	maxLines        = 3
+	leftMargin  = 100
+	rightMargin = 140
+	maxLines    = 2
+
+	titleSize    = 62
+	eyebrowSize  = 18
+	footerSize   = 16
+	titleLineGap = 1.16
+
+	logoSize       = 780
+	logoRightCrop  = 220 // how far the logo's right edge sits past the canvas edge
+	logoOpacity    = 0.10
+	logoBrightness = 1.8 // lightens the grayscaled logo so it reads against the dark background
 )
 
 var (
-	bgColor     = color.RGBA{0x0b, 0x12, 0x20, 0xff}
-	accentColor = color.RGBA{0x34, 0xd3, 0x99, 0xff}
-	titleColor  = color.RGBA{0xe6, 0xf1, 0xff, 0xff}
+	bgColor     = color.RGBA{0x30, 0x30, 0x30, 0xff} // hugo-theme-stack's dark-mode body background
+	accentColor = color.RGBA{0xec, 0xf0, 0xf1, 0xff} // hugo-theme-stack's dark-mode accent color
+	titleColor  = color.NRGBA{0xff, 0xff, 0xff, 0xf2}
+	footerColor = color.NRGBA{0xff, 0xff, 0xff, 0x66}
 )
+
+//go:embed assets/malto-logo.png
+var logoPNG []byte
 
 const eyebrowText = "SECURITY DIGEST"
 
@@ -40,22 +56,52 @@ const eyebrowText = "SECURITY DIGEST"
 func Generate(title string) ([]byte, error) {
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.Draw(img, img.Bounds(), &image.Uniform{bgColor}, image.Point{}, draw.Src)
-	draw.Draw(img, image.Rect(0, 0, width, accentBarHeight), &image.Uniform{accentColor}, image.Point{}, draw.Src)
 
-	lines := wrap(strings.ToUpper(title), maxLineChars)
+	if err := drawLogoWatermark(img); err != nil {
+		return nil, err
+	}
+
+	titleFace, err := loadFace(gobold.TTF, titleSize)
+	if err != nil {
+		return nil, err
+	}
+	eyebrowFace, err := loadFace(gobold.TTF, eyebrowSize)
+	if err != nil {
+		return nil, err
+	}
+	footerFace, err := loadFace(goregular.TTF, footerSize)
+	if err != nil {
+		return nil, err
+	}
+
+	maxWidth := fixed.I(width - leftMargin - rightMargin)
+	lines := wrapToWidth(titleFace, strings.ToUpper(title), maxWidth)
 	if len(lines) > maxLines {
-		lines = lines[:maxLines]
-		lines[maxLines-1] += "..."
+		lines = truncateLines(titleFace, lines, maxLines, maxWidth)
 	}
-	lineHeight := 13*titleScale + 14
 
-	eyebrowY := height/2 - (len(lines)*lineHeight)/2 - 50
-	drawText(img, eyebrowText, eyebrowY, accentColor, eyebrowScale)
+	titleSizeF := float64(titleSize)
+	lineHeight := int(titleSizeF * titleLineGap)
+	ruleGap := 24
+	ruleHeight := 4
+	eyebrowHeight := eyebrowSize
 
-	startY := height/2 - (len(lines)*lineHeight)/2 + lineHeight/2
+	blockHeight := eyebrowHeight + ruleGap + ruleHeight + ruleGap + len(lines)*lineHeight
+	top := height/2 - blockHeight/2
+
+	eyebrowBaseline := top + eyebrowHeight
+	drawLeftText(img, eyebrowFace, eyebrowText, leftMargin, eyebrowBaseline, accentColor)
+
+	ruleY := top + eyebrowHeight + ruleGap
+	draw.Draw(img, image.Rect(leftMargin, ruleY, leftMargin+48, ruleY+ruleHeight), &image.Uniform{accentColor}, image.Point{}, draw.Src)
+
+	titleTop := ruleY + ruleHeight + ruleGap
 	for i, line := range lines {
-		drawText(img, line, startY+i*lineHeight, titleColor, titleScale)
+		baseline := titleTop + i*lineHeight + int(titleSizeF*0.85)
+		drawLeftText(img, titleFace, line, leftMargin, baseline, titleColor)
 	}
+
+	drawRightText(img, footerFace, "blog.malto.icu", width-leftMargin, height-48, footerColor)
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
@@ -64,9 +110,21 @@ func Generate(title string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// wrap greedily breaks text into lines of at most maxChars, breaking only
-// on word boundaries.
-func wrap(text string, maxChars int) []string {
+func loadFace(ttf []byte, size float64) (font.Face, error) {
+	f, err := opentype.Parse(ttf)
+	if err != nil {
+		return nil, err
+	}
+	return opentype.NewFace(f, &opentype.FaceOptions{
+		Size:    size,
+		DPI:     72,
+		Hinting: font.HintingFull,
+	})
+}
+
+// wrapToWidth greedily breaks text into lines that each measure at most
+// maxWidth in the given face, breaking only on word boundaries.
+func wrapToWidth(face font.Face, text string, maxWidth fixed.Int26_6) []string {
 	words := strings.Fields(text)
 	var lines []string
 	var cur string
@@ -75,7 +133,7 @@ func wrap(text string, maxChars int) []string {
 		if cur != "" {
 			candidate = cur + " " + w
 		}
-		if len(candidate) > maxChars && cur != "" {
+		if font.MeasureString(face, candidate) > maxWidth && cur != "" {
 			lines = append(lines, cur)
 			cur = w
 		} else {
@@ -88,42 +146,103 @@ func wrap(text string, maxChars int) []string {
 	return lines
 }
 
-// drawText renders text at 1x with basicfont, upscales it by nearest
-// neighbor pixel replication, and composites it horizontally centered with
-// its vertical center at centerY.
-func drawText(dst *image.RGBA, text string, centerY int, col color.Color, scale int) {
-	if text == "" {
-		return
+// truncateLines cuts lines down to maxLines, trimming the last line (word by
+// word, then rune by rune) until it plus "..." fits within maxWidth.
+func truncateLines(face font.Face, lines []string, maxLines int, maxWidth fixed.Int26_6) []string {
+	lines = lines[:maxLines]
+	last := lines[maxLines-1]
+	for last != "" && font.MeasureString(face, last+"...") > maxWidth {
+		if idx := strings.LastIndex(last, " "); idx >= 0 {
+			last = last[:idx]
+			continue
+		}
+		r := []rune(last)
+		last = string(r[:len(r)-1])
 	}
-	layer := renderText1x(text, col)
-	if scale > 1 {
-		layer = upscale(layer, scale)
-	}
-	b := layer.Bounds()
-	x := (width - b.Dx()) / 2
-	y := centerY - b.Dy()/2
-	draw.Draw(dst, image.Rect(x, y, x+b.Dx(), y+b.Dy()), layer, image.Point{}, draw.Over)
+	lines[maxLines-1] = last + "..."
+	return lines
 }
 
-func renderText1x(text string, col color.Color) *image.RGBA {
-	w := font.MeasureString(basicfont.Face7x13, text).Ceil()
-	img := image.NewRGBA(image.Rect(0, 0, w, 13))
+func drawLeftText(dst *image.RGBA, face font.Face, text string, x, baseline int, col color.Color) {
 	d := &font.Drawer{
-		Dst:  img,
+		Dst:  dst,
 		Src:  image.NewUniform(col),
-		Face: basicfont.Face7x13,
-		Dot:  fixed.P(0, 10),
+		Face: face,
+		Dot:  fixed.P(x, baseline),
 	}
 	d.DrawString(text)
-	return img
 }
 
-func upscale(src *image.RGBA, factor int) *image.RGBA {
+func drawRightText(dst *image.RGBA, face font.Face, text string, rightX, baseline int, col color.Color) {
+	w := font.MeasureString(face, text).Ceil()
+	d := &font.Drawer{
+		Dst:  dst,
+		Src:  image.NewUniform(col),
+		Face: face,
+		Dot:  fixed.P(rightX-w, baseline),
+	}
+	d.DrawString(text)
+}
+
+// drawLogoWatermark composites a large, grayscaled, low-opacity copy of the
+// site logo bled off the right edge of the banner, matching the cover
+// prototype approved for the blog redesign.
+func drawLogoWatermark(dst *image.RGBA) error {
+	src, err := png.Decode(bytes.NewReader(logoPNG))
+	if err != nil {
+		return err
+	}
+	scaled := nearestScale(src, logoSize, logoSize)
+
+	left := width - (logoSize - logoRightCrop)
+	top := height/2 - logoSize/2
+
+	for y := 0; y < logoSize; y++ {
+		for x := 0; x < logoSize; x++ {
+			dx, dy := left+x, top+y
+			if dx < 0 || dx >= width || dy < 0 || dy >= height {
+				continue
+			}
+			r, g, b, a := scaled.At(x, y).RGBA()
+			if a == 0 {
+				continue
+			}
+			// Un-premultiply, convert to grayscale luminance, then
+			// brighten so it reads against the dark background.
+			r8, g8, b8 := float64(r>>8), float64(g>>8), float64(b>>8)
+			gray := 0.299*r8 + 0.587*g8 + 0.114*b8
+			gray = gray * logoBrightness
+			if gray > 255 {
+				gray = 255
+			}
+			// coverage is how solid this source pixel is (the logo's own
+			// alpha, e.g. anti-aliased edges); alpha is how strongly it
+			// blends into the background. Blend by hand, against the
+			// background pixel already there, and always write back fully
+			// opaque: dst.Set would otherwise leave a partially transparent
+			// pixel, and this image's premultiplied RGBA gets PNG-encoded
+			// by copying its raw (premultiplied) bytes as if they were
+			// straight alpha, corrupting any non-opaque pixel on export.
+			coverage := float64(a>>8) / 255
+			alpha := coverage * logoOpacity
+			dr, dg, db, _ := dst.At(dx, dy).RGBA()
+			outR := gray*alpha + float64(dr>>8)*(1-alpha)
+			outG := gray*alpha + float64(dg>>8)*(1-alpha)
+			outB := gray*alpha + float64(db>>8)*(1-alpha)
+			dst.Set(dx, dy, color.RGBA{uint8(outR), uint8(outG), uint8(outB), 0xff})
+		}
+	}
+	return nil
+}
+
+func nearestScale(src image.Image, w, h int) image.Image {
 	b := src.Bounds()
-	dst := image.NewRGBA(image.Rect(0, 0, b.Dx()*factor, b.Dy()*factor))
-	for y := 0; y < dst.Bounds().Dy(); y++ {
-		for x := 0; x < dst.Bounds().Dx(); x++ {
-			dst.Set(x, y, src.At(b.Min.X+x/factor, b.Min.Y+y/factor))
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		sy := b.Min.Y + y*b.Dy()/h
+		for x := 0; x < w; x++ {
+			sx := b.Min.X + x*b.Dx()/w
+			dst.Set(x, y, src.At(sx, sy))
 		}
 	}
 	return dst
