@@ -62,3 +62,8 @@ changes needed to add or remove a feed.
 - `ADMIN_ACTIONS_ENABLED` (repo Variable, not a secret; optional): `"true"`
   turns on the bounded blog admin action pass. Unset or anything else means
   it does not run, zero behavior change, zero added cost.
+
+## License
+
+This project is licensed under the MIT License, see the [LICENSE](LICENSE)
+file for details.
