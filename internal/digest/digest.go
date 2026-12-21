@@ -17,8 +17,17 @@ import (
 const (
 	model              = anthropic.ModelClaudeSonnet5_5
 	maxFullTextPerItem = 3000
-	draftMaxTokens     = 8192
-	reviseMaxTokens    = 8192
+	// draftMaxTokens/reviseMaxTokens: the revise call regenerates the whole
+	// post (title, description and full body), not a diff, so a dense week
+	// (many CVEs and breach items) needs real headroom. 8192 was tight
+	// enough that a real dense-week revise call got cut off mid-item; the
+	// model noted the cutoff in the published text instead of failing
+	// loudly, because nothing checked StopReason at the time. That gap is
+	// fixed below, but raising the ceiling here means it has to trigger far
+	// less often in the first place. This only affects cost on weeks that
+	// would otherwise have been truncated, not quiet weeks.
+	draftMaxTokens  = 16384
+	reviseMaxTokens = 16384
 )
 
 // This model defaults to adaptive thinking when the Thinking param is
