@@ -123,7 +123,14 @@ func quoteList(items []string) string {
 // failing the run over it. aiImage, if non-empty, is used as the cover
 // instead of the code-drawn banner.
 func BuildPost(weekStart, weekEnd, publishTime time.Time, title, description, body string, aiImage []byte) Post {
-	slug := fmt.Sprintf("security-digest-%s", weekStart.Format("2006-01-02"))
+	// Keyed on publishTime, not weekStart: weekStart is just "publishTime
+	// minus window_days" (see fetch.FetchWindow), so a window_days change,
+	// a retried run, or runs that land close together on the calendar can
+	// produce the exact same weekStart twice. That collided for real once,
+	// a later run's slug matched an earlier post's folder name and silently
+	// overwrote it. publishTime is the one value that is actually unique
+	// per run.
+	slug := fmt.Sprintf("security-digest-%s", publishTime.Format("2006-01-02"))
 	if title == "" {
 		title = fmt.Sprintf("Security Digest: Week of %s", formatWeekRange(weekStart, weekEnd))
 	}
