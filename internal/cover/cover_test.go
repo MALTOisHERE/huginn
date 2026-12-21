@@ -3,6 +3,7 @@ package cover
 import (
 	"bytes"
 	"image"
+	"image/color"
 	"image/png"
 	"strings"
 	"testing"
@@ -12,6 +13,29 @@ import (
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/math/fixed"
 )
+
+func TestPaletteColorForIsDeterministic(t *testing.T) {
+	a := paletteColorFor("Critical RCE flaw found in widely-used logging library")
+	b := paletteColorFor("Critical RCE flaw found in widely-used logging library")
+	if a != b {
+		t.Fatalf("expected the same title to always pick the same color, got %v and %v", a, b)
+	}
+}
+
+func TestPaletteColorForUsesDifferentColorsAcrossTitles(t *testing.T) {
+	seen := map[color.RGBA]bool{}
+	titles := []string{
+		"A", "B", "C", "D", "E", "F", "G", "H",
+		"Critical RCE in widely-used library",
+		"Ransomware campaign hits VPN appliances",
+	}
+	for _, title := range titles {
+		seen[paletteColorFor(title)] = true
+	}
+	if len(seen) < 2 {
+		t.Fatalf("expected more than one distinct color across %d different titles, got %d", len(titles), len(seen))
+	}
+}
 
 func TestGenerateReturnsDecodablePNGOfExpectedSize(t *testing.T) {
 	data, err := Generate("NemesIIS Worm Exploits Critical IIS Flaw")
