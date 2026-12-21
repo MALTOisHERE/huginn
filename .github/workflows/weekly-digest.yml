@@ -10,12 +10,17 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write # huginn needs to push its own ledger file back to main
-
 jobs:
-  digest:
+  # Does the fetch/dedupe/LLM work and uploads the result as an artifact,
+  # but never touches git or opens a PR. Split out from publish so that a
+  # publish failure (a git/PR/token problem, nothing to do with the LLM
+  # step) can be retried with "Re-run failed jobs" without calling the LLM,
+  # and paying for it, a second time. Pure generation failures still fail
+  # here and need "Run workflow" (a fresh run) to retry, the same as before.
+  generate:
     runs-on: ubuntu-latest
+    outputs:
+      post_written: ${{ steps.check.outputs.post_written }}
     steps:
       - name: Checkout huginn
         uses: actions/checkout@v4
@@ -34,20 +39,114 @@ jobs:
 
       - name: Run digest pipeline
         env:
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          FAL_KEY: ${{ secrets.FAL_KEY }} # optional: AI cover image. Unset falls back to the free code-drawn banner.
+          # Off by default (a repo Variable, not a secret: it's just true/false).
+          # When on, a once-a-week pass may propose taxonomy/metadata/config
+          # changes alongside the digest post; see internal/blogadmin. Still
+          # goes through the same PR review as everything else.
+          ADMIN_ACTIONS_ENABLED: ${{ vars.ADMIN_ACTIONS_ENABLED }}
         run: go run . -feeds feeds.yaml -blog-path ./blog -ledger data/seen.json -dry-run=${{ inputs.dry_run == true }}
 
-      - name: Open PR against the blog repo if a post was written
+      - name: Check whether a post was written
+        id: check
+        working-directory: blog
+        run: |
+          if [ -n "$(git status --porcelain content/post)" ]; then
+            echo "post_written=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "post_written=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload generated post
+        if: steps.check.outputs.post_written == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: generated-post
+          path: blog/content/post
+          retention-days: 7
+
+      - name: Upload updated ledger
+        uses: actions/upload-artifact@v4
+        with:
+          name: updated-ledger
+          path: data/seen.json
+          retention-days: 7
+
+      # Only non-empty when ADMIN_ACTIONS_ENABLED=true and a config admin
+      # action actually ran this week; most runs produce neither artifact.
+      - name: Upload updated site config (if any admin action touched it)
+        uses: actions/upload-artifact@v4
+        with:
+          name: updated-site-config
+          path: blog/config/_default/params.toml
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Upload admin actions log (if any admin action ran)
+        uses: actions/upload-artifact@v4
+        with:
+          name: admin-actions-log
+          path: admin-actions.txt
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # Only the git/PR mechanics: opens the PR against the blog repo, then
+  # commits the ledger back to huginn's own main, in that order, so a
+  # failed PR step (as happened once already) never marks stories as
+  # published when nothing actually went live for them.
+  publish:
+    needs: generate
+    if: needs.generate.outputs.post_written == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # huginn needs to push its own ledger file back to main
+    steps:
+      - name: Checkout huginn
+        uses: actions/checkout@v4
+
+      - name: Checkout blog repo
+        uses: actions/checkout@v4
+        with:
+          repository: MALTOisHERE/blog
+          token: ${{ secrets.BLOG_REPO_PAT }}
+          path: blog
+
+      - name: Download generated post
+        uses: actions/download-artifact@v4
+        with:
+          name: generated-post
+          path: blog/content/post
+
+      - name: Download updated ledger
+        uses: actions/download-artifact@v4
+        with:
+          name: updated-ledger
+          path: data
+
+      # Both optional: absent on most runs (no admin action touched config,
+      # or ADMIN_ACTIONS_ENABLED wasn't set at all). continue-on-error
+      # because download-artifact has no built-in "skip if missing".
+      - name: Download updated site config (if any)
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: updated-site-config
+          path: blog/config/_default
+
+      - name: Download admin actions log (if any)
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: admin-actions-log
+          path: .
+
+      - name: Open PR against the blog repo
         env:
           GH_TOKEN: ${{ secrets.BLOG_REPO_PAT }}
           DRY_RUN: ${{ inputs.dry_run == true }}
         working-directory: blog
         run: |
-          if [ -z "$(git status --porcelain)" ]; then
-            echo "Nothing substantive this week, no PR to open."
-            exit 0
-          fi
-
           STAMP="$(date -u +%Y-%m-%d-%H%M%S)"
           if [ "$DRY_RUN" = "true" ]; then
             BRANCH="huginn-dry-run/$STAMP"
@@ -59,10 +158,19 @@ jobs:
             BODY="Automated weekly digest from huginn (https://github.com/MALTOisHERE/huginn). Review before merging."
           fi
 
+          # Surfaced here, not just in the Actions run summary, so a human
+          # reviewing the PR sees exactly what an admin pass did (or
+          # proposed and got rejected) before merging it, not just the post.
+          if [ -f "$GITHUB_WORKSPACE/admin-actions.txt" ]; then
+            BODY="$BODY
+
+$(cat "$GITHUB_WORKSPACE/admin-actions.txt")"
+          fi
+
           git checkout -b "$BRANCH"
           git config user.name "malto-bot"
           git config user.email "malto-bot@users.noreply.github.com"
-          git add content/post
+          git add content/post config/_default/params.toml
           git commit -m "$TITLE"
           git push origin "$BRANCH"
 

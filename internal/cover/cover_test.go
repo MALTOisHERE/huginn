@@ -6,6 +6,11 @@ import (
 	"image/png"
 	"strings"
 	"testing"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/math/fixed"
 )
 
 func TestGenerateReturnsDecodablePNGOfExpectedSize(t *testing.T) {
@@ -36,30 +41,83 @@ func TestGenerateHandlesEmptyTitle(t *testing.T) {
 	}
 }
 
-func TestWrapBreaksOnWordBoundaries(t *testing.T) {
-	lines := wrap("ONE TWO THREE FOUR FIVE SIX SEVEN", 12)
+func testFace(t *testing.T) font.Face {
+	t.Helper()
+	face, err := loadFace(goregular.TTF, 32)
+	if err != nil {
+		t.Fatalf("loadFace: %v", err)
+	}
+	return face
+}
+
+func TestWrapToWidthBreaksOnWordBoundariesAndKeepsAllWords(t *testing.T) {
+	face := testFace(t)
+	maxWidth := fixed.I(220)
+	lines := wrapToWidth(face, "ONE TWO THREE FOUR FIVE SIX SEVEN", maxWidth)
 	for _, line := range lines {
-		if len(line) > 12 {
-			// A single word longer than maxChars is allowed to overflow;
-			// none of these test words do.
-			t.Fatalf("line exceeds maxChars: %q", line)
+		if w := font.MeasureString(face, line); w > maxWidth {
+			t.Fatalf("line %q measures %v, wider than max %v", line, w, maxWidth)
 		}
 	}
 	rejoined := strings.Join(lines, " ")
 	if rejoined != "ONE TWO THREE FOUR FIVE SIX SEVEN" {
-		t.Fatalf("wrap lost or reordered words: %q", rejoined)
+		t.Fatalf("wrapToWidth lost or reordered words: %q", rejoined)
 	}
 }
 
-func TestUpscalePreservesContent(t *testing.T) {
+func TestWrapToWidthAllowsASingleOverlongWordToOverflow(t *testing.T) {
+	face := testFace(t)
+	lines := wrapToWidth(face, "SUPERCALIFRAGILISTICEXPIALIDOCIOUS", fixed.I(10))
+	if len(lines) != 1 || lines[0] != "SUPERCALIFRAGILISTICEXPIALIDOCIOUS" {
+		t.Fatalf("expected the single overlong word kept whole, got %v", lines)
+	}
+}
+
+func TestTruncateLinesCutsToMaxLinesAndAddsEllipsis(t *testing.T) {
+	face := testFace(t)
+	maxWidth := fixed.I(220)
+	lines := wrapToWidth(face, "THIS HEADLINE RUNS ON FOR MANY MORE WORDS THAN WILL EVER FIT", maxWidth)
+	if len(lines) <= 2 {
+		t.Fatalf("test setup needs more than 2 lines, got %d: %v", len(lines), lines)
+	}
+	truncated := truncateLines(face, lines, maxLines, maxWidth)
+	if len(truncated) != maxLines {
+		t.Fatalf("expected exactly %d lines, got %d: %v", maxLines, len(truncated), truncated)
+	}
+	last := truncated[maxLines-1]
+	if !strings.HasSuffix(last, "...") {
+		t.Fatalf("expected the last line to end with an ellipsis, got %q", last)
+	}
+	if w := font.MeasureString(face, last); w > maxWidth {
+		t.Fatalf("truncated last line %q still measures %v, wider than max %v", last, w, maxWidth)
+	}
+}
+
+func TestGenerateProducesExactlyMaxLinesForALongTitle(t *testing.T) {
+	face, err := loadFace(gobold.TTF, titleSize)
+	if err != nil {
+		t.Fatalf("loadFace: %v", err)
+	}
+	maxWidth := fixed.I(width - leftMargin - rightMargin)
+	lines := wrapToWidth(face, strings.ToUpper(strings.Repeat("Widely Exploited Critical Vulnerability ", 6)), maxWidth)
+	if len(lines) <= maxLines {
+		t.Fatalf("test title should wrap past %d lines, got %d", maxLines, len(lines))
+	}
+	lines = truncateLines(face, lines, maxLines, maxWidth)
+	if len(lines) != maxLines {
+		t.Fatalf("expected Generate's own wrap+truncate pipeline to settle on %d lines, got %d", maxLines, len(lines))
+	}
+}
+
+func TestNearestScaleProducesRequestedDimensions(t *testing.T) {
 	src := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	src.Set(0, 0, image.White)
-	dst := upscale(src, 3)
-	if dst.Bounds().Dx() != 6 || dst.Bounds().Dy() != 6 {
-		t.Fatalf("unexpected upscaled size: %v", dst.Bounds())
+	dst := nearestScale(src, 6, 9)
+	if dst.Bounds().Dx() != 6 || dst.Bounds().Dy() != 9 {
+		t.Fatalf("expected 6x9, got %v", dst.Bounds())
 	}
-	r, g, b, a := dst.At(1, 1).RGBA()
+	r, g, b, a := dst.At(0, 0).RGBA()
 	if r == 0 && g == 0 && b == 0 && a == 0 {
-		t.Fatal("expected the upscaled block from a white source pixel to be non-transparent")
+		t.Fatal("expected the scaled corner to carry the white source pixel, got fully transparent black")
 	}
 }
