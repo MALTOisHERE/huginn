@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gobold"
 	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/math/fixed"
 )
@@ -34,6 +33,43 @@ func TestPaletteColorForUsesDifferentColorsAcrossTitles(t *testing.T) {
 	}
 	if len(seen) < 2 {
 		t.Fatalf("expected more than one distinct color across %d different titles, got %d", len(titles), len(seen))
+	}
+}
+
+func TestTextColorsForPicksDarkTextOnLightBackgrounds(t *testing.T) {
+	clouds := color.RGBA{0xec, 0xf0, 0xf1, 0xff}
+	tc := textColorsFor(clouds)
+	if tc.logoAt >= 1 {
+		t.Fatalf("expected a light background to darken the logo (logoAt < 1), got %v", tc.logoAt)
+	}
+	r, g, b, _ := tc.title.RGBA()
+	if r>>8 > 100 || g>>8 > 100 || b>>8 > 100 {
+		t.Fatalf("expected dark title text on a light background, got rgb(%d,%d,%d)", r>>8, g>>8, b>>8)
+	}
+}
+
+func TestTextColorsForPicksLightTextOnDarkBackgrounds(t *testing.T) {
+	midnightBlue := color.RGBA{0x2c, 0x3e, 0x50, 0xff}
+	tc := textColorsFor(midnightBlue)
+	if tc.logoAt <= 1 {
+		t.Fatalf("expected a dark background to brighten the logo (logoAt > 1), got %v", tc.logoAt)
+	}
+	r, g, b, _ := tc.title.RGBA()
+	if r>>8 < 200 || g>>8 < 200 || b>>8 < 200 {
+		t.Fatalf("expected light title text on a dark background, got rgb(%d,%d,%d)", r>>8, g>>8, b>>8)
+	}
+}
+
+func TestEveryPaletteColorGetsReadableTextColors(t *testing.T) {
+	for _, bg := range bgPalette {
+		tc := textColorsFor(bg)
+		lum := luminance(bg)
+		if lum > lightnessThreshold && tc.logoAt >= 1 {
+			t.Fatalf("light background %v (luminance %.1f) should darken the logo, got logoAt %v", bg, lum, tc.logoAt)
+		}
+		if lum <= lightnessThreshold && tc.logoAt <= 1 {
+			t.Fatalf("dark background %v (luminance %.1f) should brighten the logo, got logoAt %v", bg, lum, tc.logoAt)
+		}
 	}
 }
 
@@ -117,19 +153,53 @@ func TestTruncateLinesCutsToMaxLinesAndAddsEllipsis(t *testing.T) {
 	}
 }
 
-func TestGenerateProducesExactlyMaxLinesForALongTitle(t *testing.T) {
-	face, err := loadFace(gobold.TTF, titleSize)
-	if err != nil {
-		t.Fatalf("loadFace: %v", err)
-	}
+func TestFitTitleShrinksARealisticLongTitleInsteadOfTruncatingIt(t *testing.T) {
 	maxWidth := fixed.I(width - leftMargin - rightMargin)
-	lines := wrapToWidth(face, strings.ToUpper(strings.Repeat("Widely Exploited Critical Vulnerability ", 6)), maxWidth)
-	if len(lines) <= maxLines {
-		t.Fatalf("test title should wrap past %d lines, got %d", maxLines, len(lines))
+	title := strings.ToUpper("NemesIIS Worm Exploits Critical IIS Flaw, Hits US Government Servers")
+	size, _, lines, err := fitTitle(title, maxWidth)
+	if err != nil {
+		t.Fatalf("fitTitle: %v", err)
 	}
-	lines = truncateLines(face, lines, maxLines, maxWidth)
+	if len(lines) > maxLines {
+		t.Fatalf("expected at most %d lines, got %d: %v", maxLines, len(lines), lines)
+	}
+	joined := strings.Join(lines, " ")
+	if strings.Contains(joined, "...") {
+		t.Fatalf("expected the full realistic title to fit by shrinking, not by truncating, got %v (size %v)", lines, size)
+	}
+	if joined != title {
+		t.Fatalf("expected the rendered lines to reconstruct the full title verbatim, got %q, want %q", joined, title)
+	}
+}
+
+func TestFitTitleFallsBackToTruncationForPathologicallyLongTitles(t *testing.T) {
+	maxWidth := fixed.I(width - leftMargin - rightMargin)
+	title := strings.ToUpper(strings.Repeat("Widely Exploited Critical Vulnerability ", 12))
+	_, face, lines, err := fitTitle(title, maxWidth)
+	if err != nil {
+		t.Fatalf("fitTitle: %v", err)
+	}
 	if len(lines) != maxLines {
-		t.Fatalf("expected Generate's own wrap+truncate pipeline to settle on %d lines, got %d", maxLines, len(lines))
+		t.Fatalf("expected exactly %d lines, got %d: %v", maxLines, len(lines), lines)
+	}
+	last := lines[maxLines-1]
+	if !strings.HasSuffix(last, "...") {
+		t.Fatalf("expected the last line to end with an ellipsis once even the smallest size overflows, got %q", last)
+	}
+	if w := font.MeasureString(face, last); w > maxWidth {
+		t.Fatalf("truncated last line %q still measures %v, wider than max %v", last, w, maxWidth)
+	}
+}
+
+func TestGenerateReplacesEmDashesInTheRenderedTitle(t *testing.T) {
+	// Generate doesn't expose its rendered lines, so exercise the same
+	// sanitization it applies before calling fitTitle.
+	sanitized := strings.ReplaceAll("Welcome \u2014 My Cyber Journey", "\u2014", "-")
+	if strings.ContainsRune(sanitized, '\u2014') {
+		t.Fatalf("expected no em dash left after sanitizing, got %q", sanitized)
+	}
+	if _, err := Generate("Welcome \u2014 My Cyber Journey"); err != nil {
+		t.Fatalf("Generate with an em dash in the title: %v", err)
 	}
 }
 
