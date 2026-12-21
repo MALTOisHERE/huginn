@@ -30,40 +30,64 @@ const (
 	rightMargin = 140
 	maxLines    = 2
 
-	titleSize    = 62
-	eyebrowSize  = 18
-	footerSize   = 16
-	titleLineGap = 1.16
+	titleSizeMax  = 62
+	titleSizeMin  = 34
+	titleSizeStep = 4
+	eyebrowSize   = 18
+	footerSize    = 16
+	titleLineGap  = 1.16
 
-	logoSize       = 780
-	logoRightCrop  = 220 // how far the logo's right edge sits past the canvas edge
-	logoOpacity    = 0.10
-	logoBrightness = 1.8 // lightens the grayscaled logo so it reads against the dark background
+	logoSize      = 780
+	logoRightCrop = 220 // how far the logo's right edge sits past the canvas edge
+	logoOpacity   = 0.10
+
+	// lightnessThreshold: a background whose luminance is above this is
+	// treated as light (dark text, darkened logo) rather than dark (light
+	// text, brightened logo).
+	lightnessThreshold = 150.0
 )
 
+// darkText/lightText are the two fixed text treatments: which one applies
+// depends on the chosen background's luminance (see textColorsFor).
 var (
-	// accentColor, titleColor and footerColor are fixed regardless of the
-	// chosen background: every bgPalette entry is dark and saturated enough
-	// for near-white text to stay readable on top of it.
-	accentColor = color.RGBA{0xff, 0xff, 0xff, 0xff}
-	titleColor  = color.NRGBA{0xff, 0xff, 0xff, 0xf2}
-	footerColor = color.NRGBA{0xff, 0xff, 0xff, 0x66}
+	darkText = textColors{
+		accent: color.RGBA{0xff, 0xff, 0xff, 0xff},
+		title:  color.NRGBA{0xff, 0xff, 0xff, 0xf2},
+		footer: color.NRGBA{0xff, 0xff, 0xff, 0x66},
+		logoAt: 1.8, // brightens the grayscaled logo so it reads against a dark background
+	}
+	lightText = textColors{
+		accent: color.RGBA{0x1b, 0x1f, 0x24, 0xff},
+		title:  color.NRGBA{0x1b, 0x1f, 0x24, 0xf2},
+		footer: color.NRGBA{0x1b, 0x1f, 0x24, 0x66},
+		logoAt: 0.35, // darkens the grayscaled logo so it reads against a light background
+	}
 )
 
-// bgPalette is a small set of dark, saturated colors (the Flat UI Colors
-// palette, the same family hugo-theme-stack's own accent color comes from)
-// used as the banner background. One is picked per post, deterministically
-// from the title, so repeated runs for the same post don't change color but
-// different posts stand out from each other at a glance.
+type textColors struct {
+	accent color.Color
+	title  color.Color
+	footer color.Color
+	logoAt float64 // multiplier applied to the logo's grayscale luminance
+}
+
+// bgPalette is a small set of saturated colors (the Flat UI Colors palette,
+// the same family hugo-theme-stack's own accent color comes from), both
+// dark and light rows, used as the banner background. One is picked per
+// post, deterministically from the title, so repeated runs for the same
+// post don't change color but different posts stand out from each other.
 var bgPalette = []color.RGBA{
-	{0x2c, 0x3e, 0x50, 0xff}, // Midnight Blue
-	{0x8e, 0x44, 0xad, 0xff}, // Wisteria
-	{0x16, 0xa0, 0x85, 0xff}, // Green Sea
-	{0xc0, 0x39, 0x2b, 0xff}, // Pomegranate
-	{0xd3, 0x54, 0x00, 0xff}, // Pumpkin
-	{0x29, 0x80, 0xb9, 0xff}, // Belize Hole
-	{0x27, 0xae, 0x60, 0xff}, // Nephritis
-	{0x2c, 0x2c, 0x54, 0xff}, // Deep Indigo
+	{0x2c, 0x3e, 0x50, 0xff}, // Midnight Blue (dark)
+	{0x8e, 0x44, 0xad, 0xff}, // Wisteria (dark)
+	{0x16, 0xa0, 0x85, 0xff}, // Green Sea (dark)
+	{0xc0, 0x39, 0x2b, 0xff}, // Pomegranate (dark)
+	{0xd3, 0x54, 0x00, 0xff}, // Pumpkin (dark)
+	{0x29, 0x80, 0xb9, 0xff}, // Belize Hole (dark)
+	{0x27, 0xae, 0x60, 0xff}, // Nephritis (dark)
+	{0x2c, 0x2c, 0x54, 0xff}, // Deep Indigo (dark)
+	{0xec, 0xf0, 0xf1, 0xff}, // Clouds (light)
+	{0xf1, 0xc4, 0x0f, 0xff}, // Sunflower (light)
+	{0xbd, 0xc3, 0xc7, 0xff}, // Silver (light)
 }
 
 // paletteColorFor deterministically picks a bgPalette entry for a title, via
@@ -74,6 +98,19 @@ func paletteColorFor(title string) color.RGBA {
 	return bgPalette[h.Sum32()%uint32(len(bgPalette))]
 }
 
+// luminance is the standard perceptual-weighted brightness of a color, 0-255.
+func luminance(c color.RGBA) float64 {
+	return 0.299*float64(c.R) + 0.587*float64(c.G) + 0.114*float64(c.B)
+}
+
+// textColorsFor picks the text/logo treatment that reads well against bg.
+func textColorsFor(bg color.RGBA) textColors {
+	if luminance(bg) > lightnessThreshold {
+		return lightText
+	}
+	return darkText
+}
+
 //go:embed assets/malto-logo.png
 var logoPNG []byte
 
@@ -81,17 +118,16 @@ const eyebrowText = "SECURITY DIGEST"
 
 // Generate renders a 1200x630 PNG banner for the given post title.
 func Generate(title string) ([]byte, error) {
+	bg := paletteColorFor(title)
+	tc := textColorsFor(bg)
+
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	draw.Draw(img, img.Bounds(), &image.Uniform{paletteColorFor(title)}, image.Point{}, draw.Src)
+	draw.Draw(img, img.Bounds(), &image.Uniform{bg}, image.Point{}, draw.Src)
 
-	if err := drawLogoWatermark(img); err != nil {
+	if err := drawLogoWatermark(img, tc.logoAt); err != nil {
 		return nil, err
 	}
 
-	titleFace, err := loadFace(gobold.TTF, titleSize)
-	if err != nil {
-		return nil, err
-	}
 	eyebrowFace, err := loadFace(gobold.TTF, eyebrowSize)
 	if err != nil {
 		return nil, err
@@ -102,12 +138,12 @@ func Generate(title string) ([]byte, error) {
 	}
 
 	maxWidth := fixed.I(width - leftMargin - rightMargin)
-	lines := wrapToWidth(titleFace, strings.ToUpper(title), maxWidth)
-	if len(lines) > maxLines {
-		lines = truncateLines(titleFace, lines, maxLines, maxWidth)
+	displayTitle := strings.ToUpper(strings.ReplaceAll(title, "\u2014", "-"))
+	titleSizeF, titleFace, lines, err := fitTitle(displayTitle, maxWidth)
+	if err != nil {
+		return nil, err
 	}
 
-	titleSizeF := float64(titleSize)
 	lineHeight := int(titleSizeF * titleLineGap)
 	ruleGap := 24
 	ruleHeight := 4
@@ -117,18 +153,18 @@ func Generate(title string) ([]byte, error) {
 	top := height/2 - blockHeight/2
 
 	eyebrowBaseline := top + eyebrowHeight
-	drawLeftText(img, eyebrowFace, eyebrowText, leftMargin, eyebrowBaseline, accentColor)
+	drawLeftText(img, eyebrowFace, eyebrowText, leftMargin, eyebrowBaseline, tc.accent)
 
 	ruleY := top + eyebrowHeight + ruleGap
-	draw.Draw(img, image.Rect(leftMargin, ruleY, leftMargin+48, ruleY+ruleHeight), &image.Uniform{accentColor}, image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(leftMargin, ruleY, leftMargin+48, ruleY+ruleHeight), &image.Uniform{tc.accent}, image.Point{}, draw.Src)
 
 	titleTop := ruleY + ruleHeight + ruleGap
 	for i, line := range lines {
 		baseline := titleTop + i*lineHeight + int(titleSizeF*0.85)
-		drawLeftText(img, titleFace, line, leftMargin, baseline, titleColor)
+		drawLeftText(img, titleFace, line, leftMargin, baseline, tc.title)
 	}
 
-	drawRightText(img, footerFace, "blog.malto.icu", width-leftMargin, height-48, footerColor)
+	drawRightText(img, footerFace, "blog.malto.icu", width-leftMargin, height-48, tc.footer)
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
@@ -147,6 +183,31 @@ func loadFace(ttf []byte, size float64) (font.Face, error) {
 		DPI:     72,
 		Hinting: font.HintingFull,
 	})
+}
+
+// fitTitle picks the largest title size (from titleSizeMax down to
+// titleSizeMin, in titleSizeStep steps) that wraps text to at most maxLines
+// within maxWidth, so a real post title renders in full rather than getting
+// cut short. Only if it still doesn't fit at titleSizeMin does it fall back
+// to truncateLines, as a last resort for pathologically long titles.
+func fitTitle(text string, maxWidth fixed.Int26_6) (float64, font.Face, []string, error) {
+	for size := float64(titleSizeMax); size >= titleSizeMin; size -= titleSizeStep {
+		face, err := loadFace(gobold.TTF, size)
+		if err != nil {
+			return 0, nil, nil, err
+		}
+		lines := wrapToWidth(face, text, maxWidth)
+		if len(lines) <= maxLines {
+			return size, face, lines, nil
+		}
+	}
+	face, err := loadFace(gobold.TTF, titleSizeMin)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	lines := wrapToWidth(face, text, maxWidth)
+	lines = truncateLines(face, lines, maxLines, maxWidth)
+	return titleSizeMin, face, lines, nil
 }
 
 // wrapToWidth greedily breaks text into lines that each measure at most
@@ -213,8 +274,10 @@ func drawRightText(dst *image.RGBA, face font.Face, text string, rightX, baselin
 
 // drawLogoWatermark composites a large, grayscaled, low-opacity copy of the
 // site logo bled off the right edge of the banner, matching the cover
-// prototype approved for the blog redesign.
-func drawLogoWatermark(dst *image.RGBA) error {
+// prototype approved for the blog redesign. logoAt brightens the grayscale
+// (>1) against a dark background or darkens it (<1) against a light one, so
+// the watermark reads against either.
+func drawLogoWatermark(dst *image.RGBA, logoAt float64) error {
 	src, err := png.Decode(bytes.NewReader(logoPNG))
 	if err != nil {
 		return err
@@ -235,12 +298,16 @@ func drawLogoWatermark(dst *image.RGBA) error {
 				continue
 			}
 			// Un-premultiply, convert to grayscale luminance, then
-			// brighten so it reads against the dark background.
+			// brighten or darken (logoAt) so it reads against the
+			// background, whichever way that background leans.
 			r8, g8, b8 := float64(r>>8), float64(g>>8), float64(b>>8)
 			gray := 0.299*r8 + 0.587*g8 + 0.114*b8
-			gray = gray * logoBrightness
+			gray = gray * logoAt
 			if gray > 255 {
 				gray = 255
+			}
+			if gray < 0 {
+				gray = 0
 			}
 			// coverage is how solid this source pixel is (the logo's own
 			// alpha, e.g. anti-aliased edges); alpha is how strongly it
