@@ -41,6 +41,11 @@ Hard rules:
 - Output Markdown. Use "## <section name>" for section headings. Do not
   include a top-level title heading in the body, the publisher adds one.
 - Write in plain, direct sentences. No filler adjectives.
+- Never include meta-commentary about your own drafting process, confidence,
+  or what you did or didn't review (no "note:", no remarks about a source
+  being cut off or incomplete). If a source item is too thin or broken to
+  write about properly, leave it out of the post entirely rather than
+  explaining why.
 
 Title and description: the first two lines of your output must be exactly:
 TITLE: <headline>
@@ -74,6 +79,10 @@ Review the draft against this checklist and rewrite anything that fails it:
    ("Digest: Week of ..."), rewrite it to name the week's actual content.
 6. Keep the three-section structure and Markdown formatting from the draft.
    Do not add a second, duplicate title heading in the body.
+7. Remove any meta-commentary about the drafting process itself (a "note:"
+   about a source being cut off, incomplete, or not fully reviewed). Either
+   finish the item properly from the source material given, or cut it
+   entirely; never leave a remark about it in the published text.
 
 Output the corrected "TITLE: " line, then the "DESCRIPTION: " line, a blank
 line, then the Markdown body. Nothing else: no preamble, no explanation of

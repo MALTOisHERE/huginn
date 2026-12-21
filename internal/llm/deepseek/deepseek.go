@@ -24,11 +24,17 @@ const (
 	DefaultModel   = "deepseek-v4-pro"
 	defaultBaseURL = "https://api.deepseek.com"
 
-	// defaultMaxTokens covers both non-thinking output and DeepSeek's
-	// default thinking budget. Thinking is left on deliberately (the
-	// "thinking" field is simply omitted from the request, which is
-	// DeepSeek's documented default) rather than disabled, per instruction.
-	defaultMaxTokens = 16384
+	// defaultMaxTokens caps total generated tokens (reasoning plus visible
+	// output) per call. DeepSeek's own unset default is already 64K in
+	// thinking mode, so this exists only as a safety ceiling, not to save
+	// cost: capping it below what a dense week's draft or revise pass
+	// actually needs is what silently truncated a real digest post once
+	// (the model got cut off mid-item and left a note about it in the
+	// published body instead of failing loudly). Thinking is left on
+	// deliberately (the "thinking" field is simply omitted from the
+	// request, which is DeepSeek's documented default) rather than
+	// disabled, per instruction.
+	defaultMaxTokens = 32768
 
 	requestTimeout = 120 * time.Second
 )
@@ -121,10 +127,23 @@ func (p *Provider) Complete(ctx context.Context, system, user string) (llm.Respo
 	}
 
 	text := strings.TrimSpace(parsed.Choices[0].Message.Content)
+	finishReason := parsed.Choices[0].FinishReason
 	if text == "" {
 		return llm.Response{}, fmt.Errorf(
 			"deepseek returned no text content: finish_reason=%q reasoning_content_len=%d",
-			parsed.Choices[0].FinishReason, len(parsed.Choices[0].Message.ReasoningContent),
+			finishReason, len(parsed.Choices[0].Message.ReasoningContent),
+		)
+	}
+	// finish_reason "length" (DeepSeek's documented value) or "max_tokens"
+	// (seen in practice) both mean the response was cut off by the token
+	// cap, not by the model finishing naturally. Partial content here looks
+	// like real text, but it can end mid-sentence or mid-link, and the
+	// model sometimes appends a note about the cutoff rather than silently
+	// stopping, either of which is unfit to publish as-is.
+	if finishReason == "length" || finishReason == "max_tokens" {
+		return llm.Response{}, fmt.Errorf(
+			"deepseek response was truncated by the token limit (finish_reason=%q), not using the partial content",
+			finishReason,
 		)
 	}
 

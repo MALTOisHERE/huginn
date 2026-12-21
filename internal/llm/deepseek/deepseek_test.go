@@ -93,3 +93,23 @@ func TestCompleteErrorsOnEmptyText(t *testing.T) {
 		t.Errorf("error = %v, want it to mention the finish_reason", err)
 	}
 }
+
+func TestCompleteErrorsOnLengthFinishReasonEvenWithNonEmptyContent(t *testing.T) {
+	p := testProvider(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{
+			"choices": [{"message": {"content": "## Breaches\n\nTA393 phishing campaign used spoofed brands and a nati"}, "finish_reason": "length"}],
+			"usage": {"prompt_tokens": 10, "completion_tokens": 32768}
+		}`))
+	})
+
+	_, err := p.Complete(context.Background(), "s", "u")
+	if err == nil {
+		t.Fatal("expected an error when finish_reason is length, even though content is non-empty")
+	}
+	if !strings.Contains(err.Error(), "length") {
+		t.Errorf("error = %v, want it to mention the finish_reason", err)
+	}
+	if !strings.Contains(err.Error(), "truncated") {
+		t.Errorf("error = %v, want it to say the response was truncated", err)
+	}
+}
