@@ -156,10 +156,19 @@ var boilerplatePhrases = []string{
 	"click here to",
 }
 
+// cfEmailProtectionPlaceholder is the literal fallback text Cloudflare's
+// email-obfuscation feature renders in place of a real address when its
+// decode script doesn't run, which is always the case for a plain-text
+// extraction like readability.TextContent. Left in, it reads like a real
+// address to a model, and one got cited as if it were real content in a
+// published digest.
+const cfEmailProtectionPlaceholder = "[email protected]"
+
 // cleanArticleText strips known boilerplate lines and collapses excess
 // blank lines from extracted article text, on top of whatever
 // go-readability's own content extraction already removed.
 func cleanArticleText(text string) string {
+	text = strings.ReplaceAll(text, cfEmailProtectionPlaceholder, "[redacted]")
 	lines := strings.Split(text, "\n")
 	kept := make([]string, 0, len(lines))
 	for _, line := range lines {

@@ -201,3 +201,14 @@ func TestCleanArticleTextIsCaseInsensitive(t *testing.T) {
 		t.Fatalf("expected case-insensitive boilerplate match, got: %q", got)
 	}
 }
+
+func TestCleanArticleTextStripsCloudflareEmailProtectionPlaceholder(t *testing.T) {
+	input := "Report URI says [email protected] on the vendor's own CDN was modified on December 15."
+	got := cleanArticleText(input)
+	if strings.Contains(got, cfEmailProtectionPlaceholder) {
+		t.Fatalf("expected the Cloudflare email-protection placeholder to be stripped, got: %q", got)
+	}
+	if !strings.Contains(got, "Report URI says") || !strings.Contains(got, "was modified on December 15.") {
+		t.Fatalf("expected the surrounding real content preserved, got: %q", got)
+	}
+}

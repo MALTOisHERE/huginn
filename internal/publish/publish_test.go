@@ -68,7 +68,7 @@ func TestBuildPostGeneratesCoverImage(t *testing.T) {
 	if !strings.Contains(post.Content, "image: cover.png") {
 		t.Fatalf("expected frontmatter to reference cover.png, got: %q", post.Content)
 	}
-	if post.ImageRelPath != "content/post/security-digest-2026-12-13/cover.png" {
+	if post.ImageRelPath != "content/post/security-digest-2026-12-20/cover.png" {
 		t.Fatalf("unexpected ImageRelPath: %q", post.ImageRelPath)
 	}
 	if len(post.Image) == 0 {
@@ -76,5 +76,27 @@ func TestBuildPostGeneratesCoverImage(t *testing.T) {
 	}
 	if !bytes.HasPrefix(post.Image, []byte("\x89PNG\r\n\x1a\n")) {
 		t.Fatal("expected Image to be PNG-encoded")
+	}
+}
+
+// Regression test for a real incident: two different weeks' posts collided
+// on the same slug and the newer one silently overwrote the older one on
+// disk, because the slug was keyed on weekStart (= a run's own publishTime
+// minus window_days), and two runs on different calendar days can still
+// compute the same weekStart.
+func TestBuildPostSlugIsStableAcrossDifferentWeekStartsOnTheSamePublishDay(t *testing.T) {
+	publishTime := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+
+	earlierWeekStart := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+	laterWeekStart := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
+
+	first := BuildPost(earlierWeekStart, publishTime, publishTime, "First week's title", "d", "body one")
+	second := BuildPost(laterWeekStart, publishTime, publishTime, "Second week's title", "d", "body two")
+
+	if first.Slug != second.Slug {
+		t.Fatalf("expected both runs published on the same day to share one slug regardless of weekStart, got %q and %q", first.Slug, second.Slug)
+	}
+	if !strings.Contains(first.Slug, "2026-12-20") {
+		t.Fatalf("expected the slug to be keyed on publishTime, got %q", first.Slug)
 	}
 }
