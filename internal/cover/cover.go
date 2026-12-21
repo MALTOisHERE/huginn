@@ -1,6 +1,6 @@
 // Package cover draws a deterministic post banner: no AI image model, no
-// extra API key, no extra cost, and nothing that can fail or refuse. A dark
-// background matching the blog's theme (hugo-theme-stack dark mode), the
+// extra API key, no extra cost, and nothing that can fail or refuse. A dark,
+// saturated background picked per post from a small curated palette, the
 // site's own logo bleeding faintly off the right edge, and the post title in
 // a real anti-aliased bold font.
 package cover
@@ -8,6 +8,7 @@ package cover
 import (
 	"bytes"
 	_ "embed"
+	"hash/fnv"
 	"image"
 	"image/color"
 	"image/draw"
@@ -41,11 +42,37 @@ const (
 )
 
 var (
-	bgColor     = color.RGBA{0x30, 0x30, 0x30, 0xff} // hugo-theme-stack's dark-mode body background
-	accentColor = color.RGBA{0xec, 0xf0, 0xf1, 0xff} // hugo-theme-stack's dark-mode accent color
+	// accentColor, titleColor and footerColor are fixed regardless of the
+	// chosen background: every bgPalette entry is dark and saturated enough
+	// for near-white text to stay readable on top of it.
+	accentColor = color.RGBA{0xff, 0xff, 0xff, 0xff}
 	titleColor  = color.NRGBA{0xff, 0xff, 0xff, 0xf2}
 	footerColor = color.NRGBA{0xff, 0xff, 0xff, 0x66}
 )
+
+// bgPalette is a small set of dark, saturated colors (the Flat UI Colors
+// palette, the same family hugo-theme-stack's own accent color comes from)
+// used as the banner background. One is picked per post, deterministically
+// from the title, so repeated runs for the same post don't change color but
+// different posts stand out from each other at a glance.
+var bgPalette = []color.RGBA{
+	{0x2c, 0x3e, 0x50, 0xff}, // Midnight Blue
+	{0x8e, 0x44, 0xad, 0xff}, // Wisteria
+	{0x16, 0xa0, 0x85, 0xff}, // Green Sea
+	{0xc0, 0x39, 0x2b, 0xff}, // Pomegranate
+	{0xd3, 0x54, 0x00, 0xff}, // Pumpkin
+	{0x29, 0x80, 0xb9, 0xff}, // Belize Hole
+	{0x27, 0xae, 0x60, 0xff}, // Nephritis
+	{0x2c, 0x2c, 0x54, 0xff}, // Deep Indigo
+}
+
+// paletteColorFor deterministically picks a bgPalette entry for a title, via
+// a simple non-cryptographic hash: same title always gives the same color.
+func paletteColorFor(title string) color.RGBA {
+	h := fnv.New32a()
+	h.Write([]byte(title))
+	return bgPalette[h.Sum32()%uint32(len(bgPalette))]
+}
 
 //go:embed assets/malto-logo.png
 var logoPNG []byte
@@ -55,7 +82,7 @@ const eyebrowText = "SECURITY DIGEST"
 // Generate renders a 1200x630 PNG banner for the given post title.
 func Generate(title string) ([]byte, error) {
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	draw.Draw(img, img.Bounds(), &image.Uniform{bgColor}, image.Point{}, draw.Src)
+	draw.Draw(img, img.Bounds(), &image.Uniform{paletteColorFor(title)}, image.Point{}, draw.Src)
 
 	if err := drawLogoWatermark(img); err != nil {
 		return nil, err
