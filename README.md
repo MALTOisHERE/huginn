@@ -17,12 +17,16 @@ Every Sunday at 18:00 UTC, a GitHub Actions workflow:
 3. If the week looks thin, widens the CVE search before giving up.
 4. Drafts the digest with Claude, then runs a second pass that checks the
    draft against a style checklist (no filler, no em-dashes, specifics over
-   generalities) and rewrites anything that fails it.
-5. Formats the result as a Hugo page bundle and opens a pull request against
+   generalities, no meta-commentary about the model's own drafting process)
+   and rewrites anything that fails it.
+5. Generates a free, deterministic code-drawn cover banner: a per-post
+   background color, the site logo bleeding off the right edge, and the
+   title auto-sized to fit two lines without truncating real content.
+6. Formats the result as a Hugo page bundle and opens a pull request against
    [MALTOisHERE/blog](https://github.com/MALTOisHERE/blog) for manual review.
    It never pushes directly to that repo's `master`, and if there's nothing
    new and substantive that week, it skips opening a PR entirely.
-6. Writes a short summary of the run (items fetched, whether it widened,
+7. Writes a short summary of the run (items fetched, whether it widened,
    whether a post went out) to the Actions run page.
 
 ## Local development
