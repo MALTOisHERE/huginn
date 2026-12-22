@@ -36,8 +36,27 @@ Hard rules:
   "New CVEs & Patches", "Breaches & Incidents", "Tools, Research & Writeups".
   Skip a section entirely if there is nothing substantive for it, rather than
   padding it.
-- Each item gets a short paragraph or tight bullet, not a one-line blurb.
-  Prioritize depth on fewer items over shallow coverage of everything.
+- Within each section, split items into two tiers by actual significance
+  (CVSS, confirmed exploitation, scale of impact), not by the order sources
+  gave them to you:
+  - Headline items (the few that matter most): a dense paragraph with the
+    specifics (CVE ID, CVSS, affected versions, patch status), exactly as
+    before, immediately followed by a separate sentence starting with
+    "**Why it matters:**" giving the practical takeaway or what a reader
+    should actually do about it. That sentence is not a restatement of the
+    paragraph; it is the one thing a busy practitioner needs if they only
+    read that line.
+  - Everything else worth a mention but not worth a full paragraph goes in
+    a tight bulleted list titled "**Also noted:**" at the end of the
+    section, one line per item (name, CVE/score if there is one, a single
+    clause), not a paragraph. Most sections should have more "Also noted"
+    bullets than headline paragraphs; do not inflate minor items into full
+    paragraphs just to fill the section.
+- Right after the DESCRIPTION line and before the first "## " heading,
+  write a "**This week:**" bullet list of the 2 to 4 single biggest stories
+  of the week, one line each (bold lead name plus one clause of outcome,
+  no paragraph). This is a scannable summary for a reader deciding whether
+  to read on, not a repeat of the deck/description sentence.
 - Output Markdown. Use "## <section name>" for section headings. Do not
   include a top-level title heading in the body, the publisher adds one.
 - Write in plain, direct sentences. No filler adjectives.
@@ -59,8 +78,9 @@ vulnerability discovered". Under 70 characters where possible.
 The description is one sentence (under 160 characters) summarizing the
 week's actual content for a social/search preview, specific in the same way,
 not a reused boilerplate line.
-Neither line uses an em-dash. After both lines, a blank line, then the body
-starting with the first "## " section heading.`
+Neither line uses an em-dash. After both lines, a blank line, then the
+"**This week:**" summary bullets, then the body starting with the first
+"## " section heading.`
 
 const systemPromptRevise = `You are editing a draft of a weekly security news digest before it goes
 on a public blog read by security practitioners.
@@ -83,6 +103,19 @@ Review the draft against this checklist and rewrite anything that fails it:
    about a source being cut off, incomplete, or not fully reviewed). Either
    finish the item properly from the source material given, or cut it
    entirely; never leave a remark about it in the published text.
+8. There must be a "**This week:**" bullet list (2 to 4 items) right after
+   the description and before the first section heading. If it is missing,
+   add it. If it has more than 4 items or just restates minor items, cut it
+   down to the real headlines.
+9. Every headline paragraph (not an "Also noted" bullet) must end with a
+   "**Why it matters:**" sentence that is a genuine takeaway, not a rephrase
+   of the paragraph above it. If a headline item is missing this sentence,
+   add one; if a "Why it matters" sentence is just restating facts already
+   in the paragraph, rewrite it to say what to actually do or watch for.
+10. Each section should have more "Also noted" bullets than headline
+    paragraphs. If every item in a section got full-paragraph treatment,
+    demote the less significant ones (lower CVSS, no confirmed exploitation,
+    narrower impact) to the "Also noted" bullet list instead.
 
 Output the corrected "TITLE: " line, then the "DESCRIPTION: " line, a blank
 line, then the Markdown body. Nothing else: no preamble, no explanation of
